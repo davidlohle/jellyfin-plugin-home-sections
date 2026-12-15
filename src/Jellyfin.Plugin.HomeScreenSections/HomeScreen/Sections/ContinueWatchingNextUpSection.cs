@@ -102,9 +102,16 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             // Limit 2: most recent + fallback in case first lacks LastPlayedDate
             foreach (Guid seriesId in seriesIds)
             {
+                // Scope by the series' presentation key rather than AncestorIds: the key is indexed with the item type,
+                // while the ancestor filter is checked against every episode on the server for each series.
+                if (m_libraryManager.GetItemById(seriesId) is not Series series)
+                {
+                    continue;
+                }
+
                 IReadOnlyList<BaseItem> recentEpisodes = m_libraryManager.GetItemList(new InternalItemsQuery(user)
                 {
-                    AncestorIds = new[] { seriesId },
+                    SeriesPresentationUniqueKey = series.GetPresentationUniqueKey(),
                     IncludeItemTypes = new[] { BaseItemKind.Episode },
                     IsPlayed = true,
                     OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
