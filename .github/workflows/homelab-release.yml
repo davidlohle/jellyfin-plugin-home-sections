@@ -1,0 +1,44 @@
+# The homelab's build of this plugin (davidlohle/homelab, docs/jellyfin.md "Plugins"): upstream's release with
+# our patches on a homelab/<version> branch, built from source here rather than by hand, for one Jellyfin
+# version. A tag <upstream version>-homelab.<n> on that branch publishes Release-<jellyfin>.zip, shaped like
+# upstream's (the DLL, its .pdb and .deps.json, logo.png); homelab pins it by the SHA-256 GitHub records.
+# Temporary: the patches are offered upstream, and this fork goes once upstream ships them.
+name: homelab release
+on:
+  push:
+    tags: ["*-homelab.*"]
+permissions:
+  contents: write
+env:
+  JELLYFIN_VERSION: "12.4.0"
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build against Jellyfin ${{ env.JELLYFIN_VERSION }}
+        run: dotnet build src/Jellyfin.Plugin.HomeScreenSections/Jellyfin.Plugin.HomeScreenSections.csproj -c Release -p:JellyfinVersion="$JELLYFIN_VERSION" -o build
+      - name: Package as upstream does
+        run: |
+          set -euo pipefail
+          mkdir pkg
+          for f in Jellyfin.Plugin.HomeScreenSections.dll Jellyfin.Plugin.HomeScreenSections.pdb Jellyfin.Plugin.HomeScreenSections.deps.json; do
+            cp "build/$f" pkg/
+          done
+          cp src/logo.png pkg/
+          (cd pkg && zip -X "../Release-$JELLYFIN_VERSION.zip" *)
+          unzip -l "Release-$JELLYFIN_VERSION.zip"
+          sha256sum "Release-$JELLYFIN_VERSION.zip"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" "Release-$JELLYFIN_VERSION.zip" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG (homelab build)" \
+            --notes "Upstream ${TAG%%-homelab.*} with the homelab's patches (git log ${TAG%%-homelab.*}..$TAG), for Jellyfin $JELLYFIN_VERSION. Not an upstream release."
