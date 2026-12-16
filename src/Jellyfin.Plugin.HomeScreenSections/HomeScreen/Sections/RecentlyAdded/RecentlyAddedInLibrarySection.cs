@@ -154,6 +154,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
         {
             const int c_resultLimit = 16;
             const int c_batchSize = 16;
+            const int c_firstPageSize = 128;
             
             // Default behaviour is to get the 16 most recently added items from each library that matches, then order that by date created and take 16.
             // The reason we do this is to ensure that we always get 16 items, even if there is only 1 library that matches our type.
@@ -172,27 +173,45 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                 bool groupEpisodes = HomeScreenSectionPayload.GetEffectiveBoolConfig(Section ?? string.Empty, "groupEpisodes");
                 if (groupEpisodes)
                 {
+                    // Every read sorts the whole library, so read one large page (and a larger one if it runs out)
+                    // rather than a page per batch. Grouping by presentation key or excluding the ids already seen
+                    // in the database makes it read every item first, so read ungrouped rows and collapse alternate
+                    // versions here. Episodes still collapse a batch at a time, as before.
+                    List<BaseItem> rows = new List<BaseItem>();
                     List<BaseItem> rawItems = new List<BaseItem>();
-                    bool finishedLibrary = false;
+                    HashSet<Guid> seenIds = new HashSet<Guid>();
+                    HashSet<string> seenKeys = new HashSet<string>();
+                    bool readAllRows = false;
+                    int consumed = 0;
 
-                    while (!finishedLibrary)
+                    while (true)
                     {
-                        IReadOnlyList<BaseItem> items = folder.GetItems(new InternalItemsQuery(user)
+                        if (consumed + c_batchSize > rows.Count && !readAllRows)
                         {
-                            ExcludeItemTypes = new[] { BaseItemKind.Folder },
-                            MediaTypes = new[] { MediaType.Video, MediaType.Audio },
-                            DtoOptions = dtoOptions,
-                            IsPlayed = isPlayed,
-                            OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
-                            Limit = c_batchSize,
-                            ExcludeItemIds = rawItems.Select(i => i.Id).ToArray(),
-                            IsMissing = false,
-                            Recursive = true,
-                            ParentId = folder.Id,
-                            EnableTotalRecordCount = false
-                        }).Items;
+                            int pageSize = Math.Max(c_firstPageSize, rows.Count);
+                            IReadOnlyList<BaseItem> page = folder.GetItems(new InternalItemsQuery(user)
+                            {
+                                ExcludeItemTypes = new[] { BaseItemKind.Folder },
+                                MediaTypes = new[] { MediaType.Video, MediaType.Audio },
+                                DtoOptions = dtoOptions,
+                                IsPlayed = isPlayed,
+                                OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
+                                StartIndex = rows.Count,
+                                Limit = pageSize,
+                                IsMissing = false,
+                                Recursive = true,
+                                ParentId = folder.Id,
+                                EnableTotalRecordCount = false,
+                                GroupByPresentationUniqueKey = false
+                            }).Items;
 
-                        rawItems.AddRange(items);
+                            rows.AddRange(page);
+                            readAllRows = page.Count < pageSize;
+                        }
+
+                        List<BaseItem> batch = rows.Skip(consumed).Take(c_batchSize).ToList();
+                        consumed += batch.Count;
+                        rawItems.AddRange(batch.Where(i => seenIds.Add(i.Id) && seenKeys.Add(i.GetPresentationUniqueKey())));
 
                         List<RecentItem> collapsed = CollapseEpisodes(rawItems, user, dtoOptions);
 
@@ -205,9 +224,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                                 .ToArray();
                         }
 
-                        if (items.Count < c_batchSize)
+                        if (batch.Count < c_batchSize)
                         {
-                            finishedLibrary = true;
+                            break;
                         }
                     }
 
