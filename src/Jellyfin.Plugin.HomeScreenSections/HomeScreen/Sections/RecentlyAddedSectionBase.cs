@@ -99,9 +99,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             // If HideWatchedItems is enabled for this section, set isPlayed to false to hide watched items; otherwise, include all.
             bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
             
-            VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
-                .Where(x => x.CollectionType == CollectionTypeOptions || x.IsMixedFolder(m_libraryManager))
-                .FilterToUserPermitted(m_libraryManager, user);
+            VirtualFolderInfo[] folders = GetFolders(user);
 
             IEnumerable<BaseItem> recentlyAddedItems = GetItems(user, dtoOptions, folders, isPlayed, payload);
             
@@ -112,6 +110,19 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
         public IEnumerable<IHomeScreenSection> CreateInstances(Guid? userId, int instanceCount)
         {
             return CreateInstancesInternal(userId);
+        }
+
+        internal VirtualFolderInfo[] GetFolders(User? user)
+        {
+            return m_libraryManager.GetVirtualFolders()
+                .Where(x => x.CollectionType == CollectionTypeOptions || x.IsMixedFolder(m_libraryManager))
+                .FilterToUserPermitted(m_libraryManager, user);
+        }
+
+        internal virtual IEnumerable<(BaseItem Item, DateTime SortDate)> GetDatedItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders, bool? isPlayed, HomeScreenSectionPayload payload)
+        {
+            return GetItems(user, dtoOptions, folders, isPlayed, payload)
+                .Select(x => (Item: x, SortDate: GetSortDateForItem(x, user, dtoOptions)));
         }
 
         protected virtual IEnumerable<IHomeScreenSection> CreateInstancesInternal(Guid? userId)

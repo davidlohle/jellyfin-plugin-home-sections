@@ -77,7 +77,18 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             return Enumerable.Empty<BaseItem>();
         }
 
+        internal override IEnumerable<(BaseItem Item, DateTime SortDate)> GetDatedItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders, bool? isPlayed, HomeScreenSectionPayload payload)
+        {
+            return GetDatedShowItems(user, dtoOptions, folders, isPlayed);
+        }
+
         private IEnumerable<BaseItem> GetShowItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders,
+            bool? isPlayed)
+        {
+            return GetDatedShowItems(user, dtoOptions, folders, isPlayed).Select(x => x.Item);
+        }
+
+        private IEnumerable<(BaseItem Item, DateTime SortDate)> GetDatedShowItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders,
             bool? isPlayed)
         {
             IEnumerable<BaseItem> candidateShows = folders.SelectMany(x =>
@@ -113,7 +124,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             if (topParentIds.Length == 0 || shows.Length <= c_directLookupLimit)
             {
                 return shows
-                    .OrderByDescending(x => GetSortDateForItem(x, user, dtoOptions))
+                    .Select(x => (Item: x, SortDate: GetSortDateForItem(x, user, dtoOptions)))
+                    .OrderByDescending(x => x.SortDate)
                     .Take(c_showLimit);
             }
 
@@ -199,7 +211,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
 
             return shows
                 .Where(x => sortDates.ContainsKey(x.Id))
-                .OrderByDescending(x => sortDates[x.Id])
+                .Select(x => (Item: x, SortDate: sortDates[x.Id]))
+                .OrderByDescending(x => x.SortDate)
                 .Take(c_showLimit);
         }
 
