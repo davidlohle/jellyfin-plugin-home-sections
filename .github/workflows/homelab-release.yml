@@ -22,7 +22,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - name: Build against Jellyfin ${{ env.JELLYFIN_VERSION }}
-        run: dotnet build src/Jellyfin.Plugin.HomeScreenSections/Jellyfin.Plugin.HomeScreenSections.csproj -c Release -p:JellyfinVersion="$JELLYFIN_VERSION" -o build
+        run: dotnet build src/Jellyfin.Plugin.HomeScreenSections/Jellyfin.Plugin.HomeScreenSections.csproj -c Release -p:JellyfinVersion="$JELLYFIN_VERSION" -p:GitBranch=main -o build
       - name: Package as upstream does
         run: |
           set -euo pipefail
