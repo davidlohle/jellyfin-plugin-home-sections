@@ -71,6 +71,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
 
                 item.ViewMode ??= SectionViewMode.Landscape;
                 item.AdminDescription ??= section.AdminDescription;
+                item.PluginConfigurationOptions = item.PluginConfigurationOptions
+                    .Append(PluginConfigurationHelper.CreateTextBox("title", "Title",
+                        "Shown as the row's title in place of the section's own. Leave empty to keep the section's own.",
+                        "AdminSectionTitle"))
+                    .ToArray();
 
                 if (!string.IsNullOrWhiteSpace(language) && item.DisplayText != null)
                 {

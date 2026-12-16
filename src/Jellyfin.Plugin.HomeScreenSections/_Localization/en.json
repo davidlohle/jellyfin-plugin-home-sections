@@ -235,6 +235,9 @@
   "AdminPerSectionSetting_Configuration": "Configuration",
   "AdminPerSectionSetting_Value": "Value",
 
+  "AdminSectionTitle": "Title",
+  "AdminSectionTitle_Desc": "Shown as the row's title in place of the section's own. Leave empty to keep the section's own.",
+
   "AdminRecentlyAddedInLibraryGroupEpisodes": "Group Episodes to Seasons/Series",
   "AdminRecentlyAddedInLibraryGroupEpisodes_Desc": "Do you want to group newly added episodes into seasons/series? (Note: this will make the section slower to load)",
   "AdminRecentlyAddedInLibraryLibraries": "Libraries",

@@ -5,6 +5,7 @@ using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Data;
 using Jellyfin.Plugin.HomeScreenSections.Helpers;
 using Jellyfin.Plugin.HomeScreenSections.Library;
+using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using Microsoft.Extensions.Logging;
@@ -275,7 +276,13 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             info.OrderIndex = configuredOrder;
             info.ViewMode = HomeScreenSectionsPlugin.Instance.Configuration.SectionSettings.FirstOrDefault(y => y.SectionId == info.Section)?.ViewMode ?? info.ViewMode ?? SectionViewMode.Landscape;
             
-            if (info.DisplayText != null)
+            string title = HomeScreenSectionPayload.GetEffectiveStringConfig(info.Section ?? string.Empty, "title");
+
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                info.DisplayText = title.Trim();
+            }
+            else if (info.DisplayText != null)
             {
                 // Fallback to system default language if there's no language provided.
                 string? translatedResult = m_translationManager.Translate(info.Section!, language?.Trim() ?? m_configurationManager.Configuration.UICulture, info.DisplayText, section.TranslationMetadata);
