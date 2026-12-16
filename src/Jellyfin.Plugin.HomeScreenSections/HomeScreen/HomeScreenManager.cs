@@ -67,6 +67,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen
             RegisterResultsDelegate<RecentlyAddedMusicVideosSection>();
             RegisterResultsDelegate<RecentlyAddedInLibrarySection>();
             RegisterResultsDelegate<RecentlyAddedMixedSection>();
+            RegisterResultsDelegate<NewShowsSection>();
             
             RegisterResultsDelegate<LatestMoviesSection>();
             RegisterResultsDelegate<LatestShowsSection>();

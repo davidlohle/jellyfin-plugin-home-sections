@@ -30,6 +30,7 @@
   "RecentlyAddedShows": "Recently Added Shows",
   "RecentlyAddedInLibrary": "Recently Added in {0}",
   "RecentlyAddedMixed": "Recently Added",
+  "NewShows": "New Shows",
   "Starring": "Starring {0}",
   "TopTen": "Top Ten",
   "UpcomingBooks": "Upcoming Books",
@@ -241,6 +242,11 @@
 
   "AdminRecentlyAddedMixedExcludedLibraries": "Excluded Libraries",
   "AdminRecentlyAddedMixedExcludedLibraries_Desc": "Items from these libraries never appear in the row. Library names, separated by commas.",
+
+  "AdminNewShowsWindowDays": "Window (days)",
+  "AdminNewShowsWindowDays_Desc": "A show appears while its latest season premiered within this many days.",
+  "AdminNewShowsExcludedLibraries": "Excluded Libraries",
+  "AdminNewShowsExcludedLibraries_Desc": "Shows from these libraries never appear in the row. Library names, separated by commas.",
   
   "AdminRecentlyAddedShowsItemTypeDropdown": "Item Type",
   "AdminRecentlyAddedShowsItemTypeDropdown_Desc": "What type of item do you want to display?",
