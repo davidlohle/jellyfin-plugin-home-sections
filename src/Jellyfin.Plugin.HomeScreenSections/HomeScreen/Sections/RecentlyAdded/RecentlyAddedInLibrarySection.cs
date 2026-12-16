@@ -62,6 +62,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             yield return PluginConfigurationHelper.CreateCheckbox("groupEpisodes", "Group Episodes to Seasons/Series",
                 "Do you want to group newly added episodes into seasons/series? (Note: this will make the section slower to load)", 
                 "AdminRecentlyAddedInLibraryGroupEpisodes", false, true);
+            yield return PluginConfigurationHelper.CreateTextBox("libraries", "Libraries",
+                "Only these libraries get a row, by name, separated by commas. Leave empty for a row per library.",
+                "AdminRecentlyAddedInLibraryLibraries");
         }
         
         public override QueryResult<BaseItemDto> GetResults(HomeScreenSectionPayload payload, IQueryCollection queryCollection)
@@ -115,10 +118,12 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             User? user = m_userManager.GetUserById(userId ?? Guid.Empty);
 
             BaseItemDto? originalPayload = null;
+            HashSet<string> libraries = HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "libraries").ToNameSet();
             
             Folder[] itemFolders = m_libraryManager.GetUserRootFolder()
                 .GetChildren(user, true)
                 .OfType<Folder>()
+                .Where(x => libraries.Count == 0 || libraries.Contains(x.Name))
                 .ToArray();
 
             foreach (Folder folder in itemFolders)

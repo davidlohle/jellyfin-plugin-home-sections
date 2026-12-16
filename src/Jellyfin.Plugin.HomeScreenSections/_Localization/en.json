@@ -235,6 +235,8 @@
 
   "AdminRecentlyAddedInLibraryGroupEpisodes": "Group Episodes to Seasons/Series",
   "AdminRecentlyAddedInLibraryGroupEpisodes_Desc": "Do you want to group newly added episodes into seasons/series? (Note: this will make the section slower to load)",
+  "AdminRecentlyAddedInLibraryLibraries": "Libraries",
+  "AdminRecentlyAddedInLibraryLibraries_Desc": "Only these libraries get a row, by name, separated by commas. Leave empty for a row per library.",
   
   "AdminRecentlyAddedShowsItemTypeDropdown": "Item Type",
   "AdminRecentlyAddedShowsItemTypeDropdown_Desc": "What type of item do you want to display?",

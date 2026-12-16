@@ -21,6 +21,13 @@ public static class MiscExtensions
             }) as IEnumerable<BoxSet> ?? Enumerable.Empty<BoxSet>();
     }
 
+    public static HashSet<string> ToNameSet(this string? names)
+    {
+        return (names ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     public static bool IsMixedFolder(this VirtualFolderInfo folder, ILibraryManager libraryManager)
     {
         if (HomeScreenSectionsPlugin.Instance.CollectionFolderMixedStatus.TryGetValue(folder.Name, out bool mixedFolder))
