@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
+using Jellyfin.Plugin.HomeScreenSections.Helpers;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using MediaBrowser.Controller.Dto;
@@ -20,8 +21,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 {
     /// <summary>
     /// homelab: curated theme rows. A library's page shows a few themes from that library's catalogue
-    /// (&lt;ThemesDirectory&gt;/&lt;library&gt;.json, written and reviewed in Git): the themes whose dates cover
-    /// today first (Christmas in December), then this week's draw from the rest. The draw is seeded by the ISO week
+    /// (&lt;ThemesDirectory&gt;/&lt;library&gt;.json, written and reviewed in Git): any pinned themes, the themes whose
+    /// dates cover today (Christmas in December), then this week's draw from the rest. On home, the same row shows
+    /// the pinned themes and the seasonal ones of the libraries named in "seasonalFrom", and no weekly draw. The draw is seeded by the ISO week
     /// and the library, so everyone sees the same shelves all week and they change each week. A theme's films are
     /// found by their TMDb id in the page's library, in the catalogue's order; films the library doesn't hold, or
     /// the viewer may not see, are left out.
@@ -59,30 +61,74 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             m_logger = logger;
         }
 
+        public IEnumerable<PluginConfigurationOption> GetPluginConfigurationOptions()
+        {
+            yield return PluginConfigurationHelper.CreateTextBox("pinned", "Pinned themes",
+                "Themes always shown first, in this order: <Library>/<theme id>, separated by commas. On home, or on a library's page above the week's draw.",
+                "AdminThemePinned");
+            yield return PluginConfigurationHelper.CreateTextBox("seasonalFrom", "Seasonal themes from",
+                "On home: the libraries whose seasonal themes show while their dates cover today (names, separated by commas). A library's page always shows its own.",
+                "AdminThemeSeasonalFrom");
+        }
+
         public IEnumerable<IHomeScreenSection> CreateInstances(Guid? userId, int instanceCount)
         {
-            string? library = PageContext.Library;
-            Catalogue? catalogue = library == null ? null : LoadCatalogue(library);
-            if (catalogue == null || catalogue.Themes.Count == 0)
+            // What a row of themes shows, in order: the pinned themes, then the seasonal ones whose dates cover today
+            // (on a library's page its own; on home those of the libraries named), then, on a library's page only,
+            // this week's draw from its other themes. Each instance carries "<library>/<theme id>".
+            string? page = PageContext.Library;
+            DateTime today = DateTime.UtcNow.Date;
+            List<(string Library, Theme Theme)> shown = new List<(string, Theme)>();
+            HashSet<string> taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void Add(string lib, Theme theme)
             {
-                yield break;
+                if (taken.Add(lib + "/" + theme.Id))
+                {
+                    shown.Add((lib, theme));
+                }
             }
 
-            DateTime today = DateTime.UtcNow.Date;
-            List<Theme> seasonal = catalogue.Themes.Where(t => t.Season != null && t.Season.Covers(today)).Take(c_maxSeasonal).ToList();
-            List<Theme> regular = catalogue.Themes.Where(t => t.Season == null).ToList();
+            foreach ((string lib, string id) in ParseList(HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "pinned"))
+                .Select(SplitRef).Where(r => r.Library != null).Select(r => (r.Library!, r.Id)))
+            {
+                Theme? theme = LoadCatalogue(lib)?.Themes.FirstOrDefault(t => t.Id == id);
+                if (theme != null)
+                {
+                    Add(lib, theme);
+                }
+            }
 
-            // This week's draw: the same for everyone this week, different each week and for each library.
-            int seed = (ISOWeek.GetYear(today) * 100) + ISOWeek.GetWeekOfYear(today);
-            seed = unchecked((seed * 397) ^ StableHash(library!));
-            Random rnd = new Random(seed);
-            List<Theme> drawn = regular.OrderBy(t => t.Id, StringComparer.Ordinal).OrderBy(_ => rnd.Next()).Take(instanceCount).ToList();
+            IEnumerable<string> seasonalFrom = page != null
+                ? new[] { page }
+                : ParseList(HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "seasonalFrom"));
+            foreach (string lib in seasonalFrom)
+            {
+                foreach (Theme theme in (LoadCatalogue(lib)?.Themes ?? new List<Theme>())
+                    .Where(t => t.Season != null && t.Season.Covers(today)).Take(c_maxSeasonal))
+                {
+                    Add(lib, theme);
+                }
+            }
 
-            foreach (Theme theme in seasonal.Concat(drawn))
+            if (page != null)
+            {
+                // This week's draw: the same for everyone this week, different each week and for each library.
+                List<Theme> regular = (LoadCatalogue(page)?.Themes ?? new List<Theme>())
+                    .Where(t => t.Season == null && !taken.Contains(page + "/" + t.Id)).ToList();
+                int seed = (ISOWeek.GetYear(today) * 100) + ISOWeek.GetWeekOfYear(today);
+                seed = unchecked((seed * 397) ^ StableHash(page));
+                Random rnd = new Random(seed);
+                foreach (Theme theme in regular.OrderBy(t => t.Id, StringComparer.Ordinal).OrderBy(_ => rnd.Next()).Take(instanceCount))
+                {
+                    Add(page, theme);
+                }
+            }
+
+            foreach ((string lib, Theme theme) in shown)
             {
                 yield return new ThemeSection(m_userManager, m_libraryManager, m_dtoService, m_logger)
                 {
-                    AdditionalData = theme.Id,
+                    AdditionalData = lib + "/" + theme.Id,
                     DisplayText = theme.Name
                 };
             }
@@ -91,9 +137,13 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
         public QueryResult<BaseItemDto> GetResults(HomeScreenSectionPayload payload, IQueryCollection queryCollection)
         {
             User? user = m_userManager.GetUserById(payload.UserId);
-            string? library = PageContext.Library;
-            Theme? theme = library == null ? null : LoadCatalogue(library)?.Themes.FirstOrDefault(t => t.Id == payload.AdditionalData);
-            if (user == null || theme == null || payload.LibraryId is not Guid libraryId)
+            (string? library, string id) = SplitRef(payload.AdditionalData ?? string.Empty);
+            library ??= PageContext.Library;
+            Theme? theme = library == null ? null : LoadCatalogue(library)?.Themes.FirstOrDefault(t => t.Id == id);
+            // The theme's own library (a pinned theme may come from another page's), by name; the viewer must see it.
+            string? folderId = library == null ? null : m_libraryManager.GetVirtualFolders()
+                .FirstOrDefault(f => string.Equals(f.Name, library, StringComparison.OrdinalIgnoreCase))?.ItemId;
+            if (user == null || theme == null || !Guid.TryParse(folderId, out Guid libraryId))
             {
                 return new QueryResult<BaseItemDto>();
             }
@@ -139,7 +189,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 OriginalPayload = OriginalPayload,
                 ViewMode = SectionViewMode.Portrait,
                 AllowHideWatched = true,
-                PluginConfigurationOptions = Array.Empty<PluginConfigurationOption>()
+                PluginConfigurationOptions = GetPluginConfigurationOptions().ToArray()
             };
         }
 
@@ -213,6 +263,17 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 m_logger.LogWarning(e, "Theme catalogue {Path} unreadable; no theme rows for {Library}", path, library);
                 return null;
             }
+        }
+
+        // "a, b ,c" -> ["a", "b", "c"], in order, blanks dropped.
+        private static List<string> ParseList(string? value)
+            => (value ?? string.Empty).Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+
+        // "<library>/<theme id>" -> (library, id); a bare id has no library (the page's own).
+        private static (string? Library, string Id) SplitRef(string value)
+        {
+            int slash = value.LastIndexOf('/');
+            return slash <= 0 ? (null, value.Trim()) : (value[..slash].Trim(), value[(slash + 1)..].Trim());
         }
 
         private static int StableHash(string s)
