@@ -97,11 +97,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                 
                 if (folder != null)
                 {
-                    VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+                    VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
                         .FilterToUserPermitted(m_libraryManager, user);
 
                     PluginConfiguration? config = HomeScreenSectionsPlugin.Instance?.Configuration;
-                    SectionSettings? sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
+                    SectionSettings? sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == Section);
                     // If HideWatchedItems is enabled for this section, set isPlayed to false to hide watched items; otherwise, include all.
                     bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 

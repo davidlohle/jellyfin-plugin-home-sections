@@ -90,6 +90,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         {
             Guid pageHash = Guid.NewGuid();
             m_dataCache.PageHashOwnerIds.TryAdd(pageHash, userId);
+            m_dataCache.PageHashLibraries.TryAdd(pageHash, PageContext.Library ?? string.Empty);
             m_dataCache.PageHashExpiry.TryAdd(pageHash, DateTime.UtcNow.AddHours(1)); // TODO: In a future update we should make this configurable.
             
             return pageHash;
@@ -181,11 +182,23 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 return;
             }
             
-            ModularHomeUserSettings? settings = m_homeScreenManager.GetUserSettings(userId);
+            // Home: the sections the viewer (or the admin, where it's locked) enabled. A library's page: its own
+            // list's enabled sections; viewers don't choose those.
+            SectionSettings[] pageSettings = PageContext.Settings(HomeScreenSectionsPlugin.Instance.Configuration);
+            List<IHomeScreenSection> sectionTypes;
+            if (PageContext.Library == null)
+            {
+                ModularHomeUserSettings? settings = m_homeScreenManager.GetUserSettings(userId);
+                sectionTypes = m_homeScreenManager.GetSectionTypes().Where(x => settings?.EnabledSections.Contains(x.Section ?? string.Empty) ?? false).ToList();
+            }
+            else
+            {
+                HashSet<string> enabled = pageSettings.Where(x => x.Enabled).Select(x => x.SectionId).ToHashSet();
+                sectionTypes = m_homeScreenManager.GetSectionTypes().Where(x => enabled.Contains(x.Section ?? string.Empty)).ToList();
+            }
 
-            List<IHomeScreenSection> sectionTypes = m_homeScreenManager.GetSectionTypes().Where(x => settings?.EnabledSections.Contains(x.Section ?? string.Empty) ?? false).ToList();
-
-            IGrouping<int, SectionSettings>[] groupedOrderedSections = HomeScreenSectionsPlugin.Instance.Configuration.SectionSettings
+            IGrouping<int, SectionSettings>[] groupedOrderedSections = pageSettings
+                .Where(x => sectionTypes.Any(t => t.Section == x.SectionId))
                 .OrderBy(x => x.OrderIndex)
                 .GroupBy(x => x.OrderIndex)
                 .ToArray();
@@ -229,7 +242,16 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             {
                 ConcurrentBag<IHomeScreenSection?> tmpPluginSections = new ConcurrentBag<IHomeScreenSection?>(); // we want these randomly distributed among each other.
 
-                Parallel.ForEach(orderedSections, sectionSettings =>
+                // A pool: when a row here sets PoolPick, only that many of the group's rows are built, drawn at random.
+                List<SectionSettings> drawn = orderedSections.ToList();
+                int pick = drawn.Max(x => x.PoolPick);
+                if (pick > 0 && drawn.Count > pick)
+                {
+                    drawn.Shuffle();
+                    drawn = drawn.Take(pick).ToList();
+                }
+
+                Parallel.ForEach(drawn, sectionSettings =>
                 {
                     IHomeScreenSection? sectionType =
                         sectionTypes.FirstOrDefault(x => x.Section == sectionSettings.SectionId);
@@ -277,7 +299,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             HomeScreenSectionInfo info = section.AsInfo();
 
             info.OrderIndex = configuredOrder;
-            info.ViewMode = HomeScreenSectionsPlugin.Instance.Configuration.SectionSettings.FirstOrDefault(y => y.SectionId == info.Section)?.ViewMode ?? info.ViewMode ?? SectionViewMode.Landscape;
+            info.ViewMode = PageContext.Settings(HomeScreenSectionsPlugin.Instance.Configuration).FirstOrDefault(y => y.SectionId == info.Section)?.ViewMode ?? info.ViewMode ?? SectionViewMode.Landscape;
             
             string title = HomeScreenSectionPayload.GetEffectiveStringConfig(info.Section ?? string.Empty, "title");
 
@@ -318,8 +340,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
 
         private Guid? GetActiveTempPageCacheForUser(Guid userId)
         {
+            string library = PageContext.Library ?? string.Empty;
             Guid[] userPageHashes = m_dataCache.PageHashOwnerIds
                 .Where(x => x.Value == userId)
+                .Where(x => m_dataCache.PageHashLibraries.TryGetValue(x.Key, out string? l) && l == library)
                 .Select(x => x.Key)
                 .ToArray();
             Guid[] activePageHashes = m_dataCache.PageHashExpiry
@@ -339,7 +363,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         
         private bool DoesPageBelongToUser(Guid pageHash, Guid userId)
         {
-            return m_dataCache.PageHashOwnerIds.TryGetValue(pageHash, out Guid ownerId) && ownerId == userId;
+            return m_dataCache.PageHashOwnerIds.TryGetValue(pageHash, out Guid ownerId) && ownerId == userId
+                && m_dataCache.PageHashLibraries.TryGetValue(pageHash, out string? library) && library == (PageContext.Library ?? string.Empty);
         }
     }
 

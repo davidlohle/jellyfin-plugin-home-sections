@@ -69,6 +69,82 @@
         }));
     }
 
+    // homelab: a library's own page is the home route with ?topParentId=<library>; jellyfin-web's header then
+    // marks that library. The id goes to the server only when the library has a page (HomeScreen/Meta).
+    function getLibraryFromHash() {
+        var hash = location.hash || "";
+        var query = hash.indexOf("?") === -1 ? "" : hash.substring(hash.indexOf("?") + 1);
+        var id = new URLSearchParams(query).get("topParentId");
+        return id ? id.replace(/-/g, "").toLowerCase() : null;
+    }
+
+    function getLibraryPage(hssMeta) {
+        var id = getLibraryFromHash();
+        var pages = (hssMeta && hssMeta.LibraryPages) || [];
+        for (var i = 0; i < pages.length; i++) {
+            if (pages[i].Id === id) {
+                return pages[i];
+            }
+        }
+        return null;
+    }
+
+    // "Browse all": the library's stock view, which always carries tab=, so the header's redirect leaves it be.
+    function getBrowseAllUrl(libraryPage) {
+        var id = encodeURIComponent(libraryPage.Id);
+        if (libraryPage.CollectionType === "movies") {
+            return "#/movies?topParentId=" + id + "&collectionType=movies&tab=0";
+        }
+        if (libraryPage.CollectionType === "tvshows") {
+            return "#/tv?topParentId=" + id + "&collectionType=tvshows&tab=0";
+        }
+        return "#/list?parentId=" + id;
+    }
+
+    function addBrowseAll(container, libraryPage) {
+        var old = container.querySelector(".hssBrowseAll");
+        if (old) {
+            old.remove();
+        }
+        if (!libraryPage) {
+            return;
+        }
+        var bar = document.createElement("div");
+        bar.className = "hssBrowseAll padded-left padded-right";
+        var title = document.createElement("h1");
+        title.className = "hssBrowseAllTitle";
+        title.textContent = libraryPage.Name;
+        var link = document.createElement("a");
+        link.className = "hssBrowseAllLink button-link emby-button";
+        link.href = getBrowseAllUrl(libraryPage);
+        link.textContent = "Browse all " + libraryPage.Name;
+        bar.appendChild(title);
+        bar.appendChild(link);
+        container.insertBefore(bar, container.firstChild);
+    }
+
+    // The home tab stays mounted between #/home and #/home?topParentId=…, so a change of library alone
+    // reloads its rows the way a settings change does (hometab listens for "settingschange" on .sections).
+    if (!window.HssLibraryWatch) {
+        window.HssLibraryWatch = true;
+        window.addEventListener("hashchange", function () {
+            if (!isHomePage() || !window.HssPageMeta) {
+                return;
+            }
+            var library = getLibraryPage(window.HssMeta);
+            var shown = window.HssPageMeta.Library || null;
+            if ((library ? library.Id : null) === shown) {
+                return;
+            }
+            var cache = window.HssPageCache;
+            var sections = cache && cache.elem && document.body.contains(cache.elem)
+                ? cache.elem : document.querySelector(".homePage .sections");
+            if (sections) {
+                sections.dispatchEvent(new CustomEvent("settingschange"));
+            }
+        });
+    }
+
     function getHomeScreenSectionFetchFn(serverId, sectionInfo, serverConnections, _userSettings) {
         return function() {
             var __userSettings = _userSettings;
@@ -79,6 +155,9 @@
                 AdditionalData: sectionInfo.AdditionalData,
                 Language: localStorage.getItem(apiClient.getCurrentUserId() + '-language')
             };
+            if (window.HssPageMeta && window.HssPageMeta.Library) {
+                queryParams.Library = window.HssPageMeta.Library;
+            }
             
             if (sectionInfo.Section === 'NextUp') {
                 var cutoffDate = new Date();
@@ -411,7 +490,11 @@
     
     var _this = this;
 
+    var hssLibraryPage = null;
+
     return getHomeScreenSectionsMeta(apiClient).then(function (hssMeta) {
+        window.HssMeta = hssMeta;
+        hssLibraryPage = getLibraryPage(hssMeta);
         var useHss = isUserUsingHomeScreenSections(hssMeta, userSettings);
         
         if (!useHss) {
@@ -428,7 +511,8 @@
                 LastScrollHeight: 0,
                 ScrollThreshold: 10,
                 PageHash: uuidv4(),
-                ScrollHandler: null
+                ScrollHandler: null,
+                Library: hssLibraryPage ? hssLibraryPage.Id : null
             };
             
             // Setup the scrolly event
@@ -498,6 +582,9 @@
             UserId: apiClient.getCurrentUserId(),
             Language: localStorage.getItem(apiClient.getCurrentUserId() + '-language')
         };
+        if (window.HssPageMeta.Library) {
+            getSectionsData.Library = window.HssPageMeta.Library;
+        }
         
         if (window.HssPageMeta.UsePagination) {
             getSectionsData.Page = window.HssPageMeta.Page;
@@ -669,5 +756,8 @@
         });
     }, function (err) {
         return _this.originalLoadSections(elem, apiClient, user, userSettings);
+    }).then(function (result) {
+        addBrowseAll(elem, hssLibraryPage);
+        return result;
     });
 }

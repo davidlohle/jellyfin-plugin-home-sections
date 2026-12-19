@@ -64,6 +64,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Configuration
         public int ImageJpegQuality { get; set; } = 85;
 
         public SectionSettings[] SectionSettings { get; set; } = Array.Empty<SectionSettings>();
+
+        // homelab: each library's own page of rows, shown at #/home?topParentId=<library> (Library/PageContext.cs).
+        public LibraryPage[] LibraryPages { get; set; } = Array.Empty<LibraryPage>();
     }
 
     public enum SectionViewMode
@@ -99,6 +102,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Configuration
         public SectionViewMode ViewMode { get; set; } = SectionViewMode.Landscape;
 
         public bool HideWatchedItems { get; set; } = false;
+
+        // homelab: rows sharing an OrderIndex form a pool; when any of them sets PoolPick, each viewer's page shows
+        // that many of the pool, drawn afresh each time the page is built (0: all of them, in a shuffled order).
+        public int PoolPick { get; set; } = 0;
         
         [XmlArray("PluginConfigurations")]
         [XmlArrayItem("Entry")]
@@ -145,6 +152,14 @@ namespace Jellyfin.Plugin.HomeScreenSections.Configuration
         }
     }
     
+    // homelab: a library's own page: its rows, as home's (SectionSettings), for the library named here.
+    public class LibraryPage
+    {
+        public string Library { get; set; } = string.Empty;
+
+        public SectionSettings[] SectionSettings { get; set; } = Array.Empty<SectionSettings>();
+    }
+
     public class ArrConfig
     {
         public string? ApiKey { get; set; } = "";

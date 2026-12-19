@@ -74,11 +74,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             User? user = m_userManager.GetUserById(payload.UserId);
 
             var config = HomeScreenSectionsPlugin.Instance?.Configuration;
-            var sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
+            var sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == Section);
             // If HideWatchedItems is enabled for this section, set isPlayed to false to hide watched items; otherwise, include all.
             bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 
-            VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+            VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
                 .Where(x => x.CollectionType == CollectionTypeOptions || x.IsMixedFolder(m_libraryManager))
                 .FilterToUserPermitted(m_libraryManager, user);
 

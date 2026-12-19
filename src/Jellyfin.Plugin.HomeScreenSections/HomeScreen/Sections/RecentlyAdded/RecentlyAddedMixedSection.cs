@@ -75,7 +75,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             };
 
             PluginConfiguration? config = HomeScreenSectionsPlugin.Instance?.Configuration;
-            SectionSettings? sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
+            SectionSettings? sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == Section);
             bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 
             HashSet<string> excludedLibraries = HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "excludedLibraries").ToNameSet();

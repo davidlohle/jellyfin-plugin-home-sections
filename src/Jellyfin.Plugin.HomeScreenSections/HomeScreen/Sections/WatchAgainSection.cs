@@ -139,7 +139,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
             // === Process Movies ===
             {
-                VirtualFolderInfo[] movieFolders = LibraryManager.GetVirtualFolders()
+                VirtualFolderInfo[] movieFolders = LibraryManager.GetVirtualFolders().ScopedToPage()
                     .Where(x => x.CollectionType == CollectionTypeOptions.movies || x.IsMixedFolder(LibraryManager))
                     .FilterToUserPermitted(LibraryManager, user);
 
@@ -175,7 +175,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             // === Process TV Series ===
             // Phase 1: Get candidates from played episodes
             {
-                VirtualFolderInfo[] tvFolders = LibraryManager.GetVirtualFolders()
+                VirtualFolderInfo[] tvFolders = LibraryManager.GetVirtualFolders().ScopedToPage()
                     .Where(x => x.CollectionType == CollectionTypeOptions.tvshows || x.IsMixedFolder(LibraryManager))
                     .FilterToUserPermitted(LibraryManager, user);
 

@@ -203,7 +203,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
         private int GetWindowDays()
         {
-            string? value = HomeScreenSectionsPlugin.Instance?.Configuration?.SectionSettings
+            string? value = PageContext.Settings(HomeScreenSectionsPlugin.Instance?.Configuration)
                 .FirstOrDefault(x => x.SectionId == Section)?.PluginConfigurations
                 .FirstOrDefault(x => x.Key == "windowDays")?.Value;
 

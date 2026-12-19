@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.HomeScreenSections.Library;
 using System.Collections.Concurrent;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
@@ -63,7 +64,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         public bool TryGetOrCompute<T>(Guid userId, string key, TimeSpan maxAge, Func<T> compute, out T value, Func<T, bool>? isCacheable = null, bool clearOnUserDataChange = true)
             where T : notnull
         {
-            (Guid UserId, string Key) cacheKey = (userId, key);
+            // homelab: a library's page computes over that library alone, so its results are kept apart from home's.
+            (Guid UserId, string Key) cacheKey = (userId, PageContext.Library is { } library ? library + "/" + key : key);
 
             if (m_entries.TryGetValue(cacheKey, out CacheEntry? entry) && entry.Data is T typed)
             {

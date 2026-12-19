@@ -67,10 +67,10 @@ public class StudioSection : IHomeScreenSection
         };
 
         PluginConfiguration? config = HomeScreenSectionsPlugin.Instance?.Configuration;
-        SectionSettings? sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
+        SectionSettings? sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == Section);
         bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 
-        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
             .FilterToUserPermitted(m_libraryManager, user);
 
         List<BaseItem> items = folders.SelectMany(x =>
@@ -186,7 +186,7 @@ public class StudioSection : IHomeScreenSection
         const int recentlyWatchedScore = 50;
         const int scorePerPlay = 1;
 
-        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
             .FilterToUserPermitted(m_libraryManager, user);
 
         Guid[] folderIds = folders

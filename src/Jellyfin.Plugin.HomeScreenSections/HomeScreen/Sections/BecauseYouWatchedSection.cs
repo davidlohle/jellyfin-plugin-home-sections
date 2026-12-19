@@ -71,7 +71,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 				}
 			};
 
-			VirtualFolderInfo[] folders = LibraryManager.GetVirtualFolders()
+			VirtualFolderInfo[] folders = LibraryManager.GetVirtualFolders().ScopedToPage()
 				.Where(x => x.CollectionType == CollectionTypeOptions.movies)
 				.FilterToUserPermitted(LibraryManager, user);
 

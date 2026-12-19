@@ -71,7 +71,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Persons
             };
             Guid personId = Guid.Parse(payload.AdditionalData ?? Guid.Empty.ToString());
             
-            VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+            VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
                 .FilterToUserPermitted(m_libraryManager, user);
 
             IReadOnlyList<BaseItem> personItems = folders.SelectMany(x => m_libraryManager.GetItemList(new InternalItemsQuery()
@@ -143,7 +143,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Persons
 
         private List<(Guid Id, string Name)> ComputeQualifyingPeople(User? user)
         {
-            VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+            VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
                 .FilterToUserPermitted(m_libraryManager, user);
 
             if (m_libraryManager.SupportsBatchPeopleByItems())

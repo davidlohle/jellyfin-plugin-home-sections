@@ -100,7 +100,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 }
 
                 var config = HomeScreenSectionsPlugin.Instance?.Configuration;
-                var sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
+                var sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == Section);
                 bool hideWatchedItems = sectionSettings?.HideWatchedItems == true;
 
                 IEnumerable<BaseItem> items = folders.SelectMany(x =>

@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
 
 namespace Jellyfin.Plugin.HomeScreenSections.Model.Dto
@@ -7,6 +8,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Model.Dto
         public Guid UserId { get; set; }
 
         public string? AdditionalData { get; set; }
+
+        // homelab: the library whose page this row is on (null on home), for sections that scope their query to it.
+        public Guid? LibraryId { get; set; }
         
         public static T GetEffectiveConfig<T>(string sectionId, string configurationKey, T defaultValue = default(T)!)
         {
@@ -16,7 +20,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Model.Dto
             }
 
             PluginConfiguration? adminConfig = HomeScreenSectionsPlugin.Instance?.Configuration;
-            SectionSettings? sectionSettings = adminConfig?.SectionSettings?.FirstOrDefault(s => s.SectionId == sectionId);
+            SectionSettings? sectionSettings = PageContext.Settings(adminConfig).FirstOrDefault(s => s.SectionId == sectionId);
 
             object? effectiveValue = null;
 

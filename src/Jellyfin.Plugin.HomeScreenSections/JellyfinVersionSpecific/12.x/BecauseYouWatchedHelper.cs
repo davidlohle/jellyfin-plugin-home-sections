@@ -1,4 +1,5 @@
-﻿using Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections;
+﻿using Jellyfin.Plugin.HomeScreenSections.Library;
+using Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -22,7 +23,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.JellyfinVersionSpecific
         public static async Task<IReadOnlyList<BaseItem>> GetSimilarItems(this BecauseYouWatchedSection section, BaseItem item, DtoOptions dtoOptions, User? user = null, int? limit = null, LibraryOptions? libraryOptions = null, CancellationToken cancellationToken = default)
         {
             var config = HomeScreenSectionsPlugin.Instance?.Configuration;
-            var sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == section.Section);
+            var sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == section.Section);
             // If HideWatchedItems is enabled for this section, set isPlayed to false to hide watched items; otherwise, include all.
             bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 

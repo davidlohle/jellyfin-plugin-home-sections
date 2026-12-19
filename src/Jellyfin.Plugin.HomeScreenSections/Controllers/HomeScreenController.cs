@@ -41,6 +41,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
         private readonly HomeScreenSectionService m_homeScreenSectionService;
         private readonly ImageCacheService m_imageCacheService;
         private readonly IUserManager m_userManager;
+        private readonly ILibraryManager m_libraryManager;
 
         public HomeScreenController(
             IHomeScreenManager homeScreenManager,
@@ -49,8 +50,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
             IApplicationPaths applicationPaths,
             HomeScreenSectionService homeScreenSectionService,
             ImageCacheService imageCacheService,
-            IUserManager userManager)
+            IUserManager userManager,
+            ILibraryManager libraryManager)
         {
+            m_libraryManager = libraryManager;
             m_homeScreenManager = homeScreenManager;
             m_displayPreferencesManager = displayPreferencesManager;
             m_serverApplicationHost = serverApplicationHost;
@@ -227,7 +230,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
                 Enabled = cfg.Enabled, 
                 AllowUserOverride = cfg.AllowUserOverride, 
                 PaginationEnabled = cfg.LazyLoadEnabled, 
-                NumResultsPerPage = cfg.NumSectionsPerPage
+                NumResultsPerPage = cfg.NumSectionsPerPage,
+                // homelab: the libraries with a page of their own (their ids, as the web client's topParentId).
+                LibraryPages = cfg.Enabled ? LibrariesWithPages(cfg) : Array.Empty<object>()
             });
         }
 
@@ -260,20 +265,57 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
             }
         }
 
+        // homelab: the libraries that have a page, as { Id, Name, CollectionType }.
+        private object[] LibrariesWithPages(PluginConfiguration cfg)
+        {
+            return m_libraryManager.GetVirtualFolders()
+                .Where(f => PageContext.FindPage(cfg, f.Name) != null && Guid.TryParse(f.ItemId, out _))
+                .Select(f => (object)new
+                {
+                    Id = Guid.Parse(f.ItemId).ToString("N"),
+                    f.Name,
+                    CollectionType = f.CollectionType?.ToString().ToLowerInvariant()
+                })
+                .ToArray();
+        }
+
+        // homelab: a library's page by the library's id; null for home. False when the id names no library with a page.
+        private bool TryResolvePage(Guid? library, out string? page)
+        {
+            page = null;
+            if (library == null || library == Guid.Empty)
+            {
+                return true;
+            }
+
+            string? name = m_libraryManager.GetItemById(library.Value)?.Name;
+            page = PageContext.FindPage(HomeScreenSectionsPlugin.Instance?.Configuration, name)?.Library;
+            return page != null;
+        }
+
         [HttpGet("Sections")]
         [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
         [Authorize]
         public ActionResult<QueryResult<HomeScreenSectionInfo>> GetHomeScreenSections(
             [FromQuery] Guid? userId,
             [FromQuery] string? language,
             [FromQuery] int? page = null,
             [FromQuery] int? numResultsPerPage = null,
-            [FromQuery] Guid? pageHash = null)
+            [FromQuery] Guid? pageHash = null,
+            [FromQuery] Guid? library = null)
         {
             if (!UserAuthorizationHelper.TryGetUserId(User, m_userManager, userId, out Guid authenticatedUserId))
             {
                 return Forbid();
             }
+
+            if (!TryResolvePage(library, out string? libraryPage))
+            {
+                return NotFound();
+            }
+
+            using IDisposable pageScope = PageContext.Enter(libraryPage);
 
             List<HomeScreenSectionInfo> sections = m_homeScreenSectionService.MonitorLiveUpdatedSectionsForUser(authenticatedUserId, language,
                 page ?? 1, numResultsPerPage, pageHash) ?? new List<HomeScreenSectionInfo>();
@@ -290,17 +332,26 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
             [FromRoute] string sectionType,
             [FromQuery, Required] Guid userId,
             [FromQuery] string? additionalData,
-            [FromQuery] string? language)
+            [FromQuery] string? language,
+            [FromQuery] Guid? library = null)
         {
             if (!UserAuthorizationHelper.TryGetUserId(User, m_userManager, userId, out Guid authenticatedUserId))
             {
                 return Forbid();
             }
 
+            if (!TryResolvePage(library, out string? libraryPage))
+            {
+                return NotFound();
+            }
+
+            using IDisposable pageScope = PageContext.Enter(libraryPage);
+
             HomeScreenSectionPayload payload = new HomeScreenSectionPayload
             {
                 UserId = authenticatedUserId,
-                AdditionalData = additionalData
+                AdditionalData = additionalData,
+                LibraryId = libraryPage == null ? null : library
             };
 
             return m_homeScreenManager.InvokeResultsDelegate(sectionType, payload, Request.Query);

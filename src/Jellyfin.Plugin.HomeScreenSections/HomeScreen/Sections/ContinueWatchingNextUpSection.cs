@@ -67,7 +67,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
             // If HideWatchedItems is enabled for this section, filter out watched items
             var config = HomeScreenSectionsPlugin.Instance?.Configuration;
-            var sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
+            var sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == Section);
             if (sectionSettings?.HideWatchedItems == true)
             {
                 returnItems = returnItems.Where(x => x.UserData?.Played != true).ToList();

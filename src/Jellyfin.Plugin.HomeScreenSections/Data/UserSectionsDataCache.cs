@@ -11,6 +11,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Data
         public ConcurrentDictionary<Guid, Guid> PageHashOwnerIds { get; set; } = new ConcurrentDictionary<Guid, Guid>();
         
         public ConcurrentDictionary<Guid, DateTime> PageHashExpiry { get; set; } = new ConcurrentDictionary<Guid, DateTime>();
+
+        // homelab: which page a page hash was built for (a library's name; empty for home), so pages never share rows.
+        public ConcurrentDictionary<Guid, string> PageHashLibraries { get; set; } = new ConcurrentDictionary<Guid, string>();
     }
 
     public class UserSectionsData

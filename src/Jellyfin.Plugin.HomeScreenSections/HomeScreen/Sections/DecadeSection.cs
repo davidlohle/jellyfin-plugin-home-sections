@@ -61,10 +61,10 @@ public class DecadeSection : IHomeScreenSection
         };
 
         PluginConfiguration? config = HomeScreenSectionsPlugin.Instance?.Configuration;
-        SectionSettings? sectionSettings = config?.SectionSettings.FirstOrDefault(x => x.SectionId == Section);
+        SectionSettings? sectionSettings = PageContext.Settings(config).FirstOrDefault(x => x.SectionId == Section);
         bool? isPlayed = sectionSettings?.HideWatchedItems == true ? false : null;
 
-        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
             .Where(x => x.CollectionType == CollectionTypeOptions.movies || x.CollectionType == CollectionTypeOptions.tvshows || x.IsMixedFolder(m_libraryManager))
             .FilterToUserPermitted(m_libraryManager, user);
 
@@ -109,7 +109,7 @@ public class DecadeSection : IHomeScreenSection
             yield break;
         }
 
-        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders()
+        VirtualFolderInfo[] folders = m_libraryManager.GetVirtualFolders().ScopedToPage()
             .FilterToUserPermitted(m_libraryManager, user);
 
         Guid[] folderIds = folders

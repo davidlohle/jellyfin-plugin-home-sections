@@ -104,7 +104,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
         private Guid[] ComputeCandidateIds(User user)
         {
-            VirtualFolderInfo[] folders = LibraryManager.GetVirtualFolders()
+            VirtualFolderInfo[] folders = LibraryManager.GetVirtualFolders().ScopedToPage()
                 .Where(x => x.CollectionType == CollectionTypeOptions.movies || x.CollectionType == CollectionTypeOptions.tvshows || x.IsMixedFolder(LibraryManager))
                 .FilterToUserPermitted(LibraryManager, user);
 
