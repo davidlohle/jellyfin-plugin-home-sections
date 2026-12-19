@@ -70,7 +70,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Latest
                 .Where(x => x.CollectionType == CollectionTypeOptions)
                 .FilterToUserPermitted(m_libraryManager, user);
 
-            List<(Series Series, DateTime? LatestPremiereDate)> selectedSeries = new List<(Series, DateTime?)>();
+            // homelab: shows by id; their items are loaded once, together, below (not one at a time through ep.Series).
+            List<(Guid SeriesId, DateTime? LatestPremiereDate)> selectedSeries = new List<(Guid, DateTime?)>();
             int dayIncrement = 30;
             DateTime currentDate = DateTime.Now;
             DateTime stopDate = DateTime.Parse("01/01/1925"); // The first show ever was 1925 so this should be safe, we never expect to get as far back as this but we need an escape.
@@ -100,31 +101,31 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Latest
                         ParentId = folder.Id,
                         MaxPremiereDate = currentDate,
                         MinPremiereDate = currentDate.Subtract(TimeSpan.FromDays(dayIncrement)),
-                        EnableTotalRecordCount = true // This might have to go
-                        // DtoOptions = new DtoOptions { Fields = Array.Empty<ItemFields>(), EnableImages = false }
+                        // homelab: only the ids and dates are read here, so nothing else is loaded or counted.
+                        EnableTotalRecordCount = false,
+                        DtoOptions = new DtoOptions { Fields = Array.Empty<ItemFields>(), EnableImages = false, EnableUserData = false }
                     });
 
-                    return (Items: items.Items, items.Items.Count, items.TotalRecordCount);
+                    return items.Items;
                 }).ToArray();
 
-                var recentEpisodes = mainQuery.SelectMany(x => x.Items).OfType<Episode>()
+                var recentEpisodes = mainQuery.SelectMany(x => x).OfType<Episode>()
                 .Where(x => !x.IsUnaired)
                 .ToList();
                 
                 // Group by series and get the one with the latest premiere date per series
                 var seriesWithLatestEpisode = recentEpisodes
-                    .Select(ep => (Episode: ep, Series: ep.Series))
-                    .Where(x => x.Series != null)
-                    .GroupBy(x => x.Series!.Id)
+                    .Where(ep => ep.SeriesId != Guid.Empty)
+                    .GroupBy(ep => ep.SeriesId)
                     .Select(g => (
-                        Series: g.First().Series!,
-                        LatestPremiereDate: g.Max(x => x.Episode.PremiereDate)
+                        SeriesId: g.Key,
+                        LatestPremiereDate: g.Max(ep => ep.PremiereDate)
                     ))
                     .OrderByDescending(x => x.LatestPremiereDate)
                     .Take(16)
                     .ToList();
                 
-                var seriesToAdd = seriesWithLatestEpisode.Where(x => selectedSeries.All(y => y.Series.Id != x.Series.Id)).ToList();
+                var seriesToAdd = seriesWithLatestEpisode.Where(x => selectedSeries.All(y => y.SeriesId != x.SeriesId)).ToList();
                 
                 selectedSeries.AddRange(seriesToAdd);
 
@@ -142,7 +143,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Latest
             } while (continueSearching);
             
             // Fetch the full series objects with proper DtoOptions for images
-            var seriesIds = selectedSeries.OrderByDescending(x => x.LatestPremiereDate).Select(x => x.Series.Id);
+            var seriesIds = selectedSeries.OrderByDescending(x => x.LatestPremiereDate).Select(x => x.SeriesId);
             var seriesIdArray = seriesIds.ToArray();
             var seriesItems = m_libraryManager.GetItemList(new InternalItemsQuery(user)
             {

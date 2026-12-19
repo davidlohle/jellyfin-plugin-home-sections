@@ -42,6 +42,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
         private readonly ImageCacheService m_imageCacheService;
         private readonly IUserManager m_userManager;
         private readonly ILibraryManager m_libraryManager;
+        private readonly SectionResultCache m_resultCache;
 
         public HomeScreenController(
             IHomeScreenManager homeScreenManager,
@@ -51,9 +52,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
             HomeScreenSectionService homeScreenSectionService,
             ImageCacheService imageCacheService,
             IUserManager userManager,
-            ILibraryManager libraryManager)
+            ILibraryManager libraryManager,
+            SectionResultCache resultCache)
         {
             m_libraryManager = libraryManager;
+            m_resultCache = resultCache;
             m_homeScreenManager = homeScreenManager;
             m_displayPreferencesManager = displayPreferencesManager;
             m_serverApplicationHost = serverApplicationHost;
@@ -354,7 +357,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
                 LibraryId = libraryPage == null ? null : library
             };
 
-            return m_homeScreenManager.InvokeResultsDelegate(sectionType, payload, Request.Query);
+            // homelab: kept per viewer and page (Services/SectionResultCache.cs).
+            string key = SectionResultCache.Key(authenticatedUserId, sectionType, additionalData, Request.Query);
+            return m_resultCache.GetOrCompute(authenticatedUserId, key,
+                () => m_homeScreenManager.InvokeResultsDelegate(sectionType, payload, Request.Query));
         }
 
         [HttpPost("RegisterSection")]

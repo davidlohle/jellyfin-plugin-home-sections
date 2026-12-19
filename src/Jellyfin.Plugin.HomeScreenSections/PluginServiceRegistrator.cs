@@ -30,6 +30,9 @@ namespace Jellyfin.Plugin.HomeScreenSections
             });
             serviceCollection.AddSingleton<UserSectionsDataCache>();
             serviceCollection.AddSingleton<PerUserComputedStatsCache>();
+            // homelab: rows' answers per viewer and page, and their warm-up after a start.
+            serviceCollection.AddSingleton<SectionResultCache>();
+            serviceCollection.AddHostedService<SectionWarmupService>();
             serviceCollection.AddSingleton<ITranslationManager, TranslationManager>();
             serviceCollection.AddSingleton<IHomeScreenManager, HomeScreenManager>(services =>
             {
