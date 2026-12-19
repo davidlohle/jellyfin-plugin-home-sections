@@ -116,7 +116,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                         try
                         {
                             string key = SectionResultCache.Key(user.Id, section.Section, section.AdditionalData, null);
-                            m_cache.GetOrCompute(user.Id, key, () => m_homeScreenManager.InvokeResultsDelegate(section.Section, payload, new QueryCollection()));
+                            m_cache.GetOrCompute(user.Id, section.Section, key, () => m_homeScreenManager.InvokeResultsDelegate(section.Section, payload, new QueryCollection()));
                             rows++;
                         }
                         catch (Exception e)
