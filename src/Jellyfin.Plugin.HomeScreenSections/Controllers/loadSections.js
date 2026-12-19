@@ -360,7 +360,9 @@
     
     function getSectionClass(sectionInfo) {
         if (sectionInfo.Limit > 1) {
-            return sectionInfo.Section + "-" + sectionInfo.AdditionalData.replace(' ', '-').replace('.', '-').replace("'", '');
+            // homelab: every character a class name can't hold in a selector becomes "-" (upstream replaced only the
+            // first space, dot or apostrophe; a Theme row's "<library>/<theme id>" broke the page after the first row).
+            return sectionInfo.Section + "-" + String(sectionInfo.AdditionalData).replace(/[^A-Za-z0-9_-]/g, '-');
         } else {
             return sectionInfo.Section;
         }
