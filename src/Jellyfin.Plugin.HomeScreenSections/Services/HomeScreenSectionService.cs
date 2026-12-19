@@ -240,7 +240,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             
             Parallel.ForEach(groupedOrderedSections, orderedSections =>
             {
-                ConcurrentBag<IHomeScreenSection?> tmpPluginSections = new ConcurrentBag<IHomeScreenSection?>(); // we want these randomly distributed among each other.
+                // A queue keeps one setting's instances in the order its section made them; several settings' instances
+                // interleave and are shuffled below (we want those randomly distributed among each other).
+                ConcurrentQueue<IHomeScreenSection?> tmpPluginSections = new ConcurrentQueue<IHomeScreenSection?>();
 
                 // A pool: when a row here sets PoolPick, only that many of the group's rows are built, drawn at random.
                 List<SectionSettings> drawn = orderedSections.ToList();
@@ -271,7 +273,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
 
                             foreach (IHomeScreenSection sectionInstance in instances)
                             {
-                                tmpPluginSections.Add(sectionInstance);
+                                tmpPluginSections.Enqueue(sectionInstance);
                             }
                         }
                         catch (Exception e)
@@ -284,7 +286,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 });
 
                 List<IHomeScreenSection> sectionList = tmpPluginSections.Where(x => x != null).Select(x => x!).ToList();
-                sectionList.Shuffle();
+                // homelab: one setting's instances keep their section's order (a Theme row's seasonal shelves first).
+                if (drawn.Count > 1)
+                {
+                    sectionList.Shuffle();
+                }
 
                 if (userSectionsData != null)
                 {

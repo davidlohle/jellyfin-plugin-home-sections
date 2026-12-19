@@ -1,0 +1,296 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.HomeScreenSections.Configuration;
+using Jellyfin.Plugin.HomeScreenSections.Library;
+using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
+using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Querying;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
+{
+    /// <summary>
+    /// homelab: curated theme rows. A library's page shows a few themes from that library's catalogue
+    /// (&lt;ThemesDirectory&gt;/&lt;library&gt;.json, written and reviewed in Git): the themes whose dates cover
+    /// today first (Christmas in December), then this week's draw from the rest. The draw is seeded by the ISO week
+    /// and the library, so everyone sees the same shelves all week and they change each week. A theme's films are
+    /// found by their TMDb id in the page's library, in the catalogue's order; films the library doesn't hold, or
+    /// the viewer may not see, are left out.
+    /// </summary>
+    public class ThemeSection : IHomeScreenSection
+    {
+        private const int c_maxSeasonal = 2;
+        private const int c_minFilms = 6;
+
+        private static readonly ConcurrentDictionary<string, (DateTime Written, Catalogue Catalogue)> s_catalogues = new();
+        private static readonly ConcurrentDictionary<(Guid User, Guid Folder), (DateTime Built, Dictionary<string, BaseItem> ByTmdb)> s_libraryMaps = new();
+
+        public string? Section => "Theme";
+
+        public string? DisplayText { get; set; } = "Theme";
+
+        public int? Limit => 8;
+
+        public string? Route => null;
+
+        public string? AdditionalData { get; set; }
+
+        public object? OriginalPayload => null;
+
+        private readonly IUserManager m_userManager;
+        private readonly ILibraryManager m_libraryManager;
+        private readonly IDtoService m_dtoService;
+        private readonly ILogger<ThemeSection> m_logger;
+
+        public ThemeSection(IUserManager userManager, ILibraryManager libraryManager, IDtoService dtoService, ILogger<ThemeSection> logger)
+        {
+            m_userManager = userManager;
+            m_libraryManager = libraryManager;
+            m_dtoService = dtoService;
+            m_logger = logger;
+        }
+
+        public IEnumerable<IHomeScreenSection> CreateInstances(Guid? userId, int instanceCount)
+        {
+            string? library = PageContext.Library;
+            Catalogue? catalogue = library == null ? null : LoadCatalogue(library);
+            if (catalogue == null || catalogue.Themes.Count == 0)
+            {
+                yield break;
+            }
+
+            DateTime today = DateTime.UtcNow.Date;
+            List<Theme> seasonal = catalogue.Themes.Where(t => t.Season != null && t.Season.Covers(today)).Take(c_maxSeasonal).ToList();
+            List<Theme> regular = catalogue.Themes.Where(t => t.Season == null).ToList();
+
+            // This week's draw: the same for everyone this week, different each week and for each library.
+            int seed = (ISOWeek.GetYear(today) * 100) + ISOWeek.GetWeekOfYear(today);
+            seed = unchecked((seed * 397) ^ StableHash(library!));
+            Random rnd = new Random(seed);
+            List<Theme> drawn = regular.OrderBy(t => t.Id, StringComparer.Ordinal).OrderBy(_ => rnd.Next()).Take(instanceCount).ToList();
+
+            foreach (Theme theme in seasonal.Concat(drawn))
+            {
+                yield return new ThemeSection(m_userManager, m_libraryManager, m_dtoService, m_logger)
+                {
+                    AdditionalData = theme.Id,
+                    DisplayText = theme.Name
+                };
+            }
+        }
+
+        public QueryResult<BaseItemDto> GetResults(HomeScreenSectionPayload payload, IQueryCollection queryCollection)
+        {
+            User? user = m_userManager.GetUserById(payload.UserId);
+            string? library = PageContext.Library;
+            Theme? theme = library == null ? null : LoadCatalogue(library)?.Themes.FirstOrDefault(t => t.Id == payload.AdditionalData);
+            if (user == null || theme == null || payload.LibraryId is not Guid libraryId)
+            {
+                return new QueryResult<BaseItemDto>();
+            }
+
+            Dictionary<string, BaseItem> byTmdb = LibraryMap(user, libraryId);
+            List<BaseItem> items = theme.Films
+                .Select(f => byTmdb.GetValueOrDefault(f.Tmdb))
+                .Where(i => i != null)
+                .Select(i => i!)
+                .DistinctBy(i => i.Id)
+                .ToList();
+            if (items.Count < c_minFilms)
+            {
+                return new QueryResult<BaseItemDto>();
+            }
+
+            DtoOptions dtoOptions = new DtoOptions
+            {
+                Fields = new List<ItemFields> { ItemFields.PrimaryImageAspectRatio, ItemFields.Path },
+                ImageTypeLimit = 1,
+                ImageTypes = new List<ImageType> { ImageType.Primary, ImageType.Thumb, ImageType.Backdrop }
+            };
+            return new QueryResult<BaseItemDto>(m_dtoService.GetBaseItemDtos(items, dtoOptions, user));
+        }
+
+        public HomeScreenSectionInfo GetInfo()
+        {
+            return new HomeScreenSectionInfo
+            {
+                Section = Section,
+                DisplayText = DisplayText,
+                AdditionalData = AdditionalData,
+                Route = Route,
+                Limit = Limit ?? 1,
+                OriginalPayload = OriginalPayload,
+                ViewMode = SectionViewMode.Portrait,
+                AllowHideWatched = true,
+                PluginConfigurationOptions = Array.Empty<PluginConfigurationOption>()
+            };
+        }
+
+        // The library's films and shows this viewer may see, by TMDb id; rebuilt every 15 minutes, so new additions
+        // join their themes within that. Queried as the other rows do: the viewer, the library's folder as parent.
+        private Dictionary<string, BaseItem> LibraryMap(User user, Guid libraryId)
+        {
+            if (s_libraryMaps.TryGetValue((user.Id, libraryId), out var cached) && DateTime.UtcNow - cached.Built < TimeSpan.FromMinutes(15))
+            {
+                return cached.ByTmdb;
+            }
+
+            Dictionary<string, BaseItem> map = new Dictionary<string, BaseItem>(StringComparer.Ordinal);
+            if (m_libraryManager.GetParentItem(libraryId, user.Id) is not Folder folder)
+            {
+                folder = m_libraryManager.GetUserRootFolder();
+            }
+
+            foreach (BaseItem item in folder.GetItems(new InternalItemsQuery(user)
+            {
+                ParentId = libraryId,
+                IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
+                Recursive = true,
+                // Jellyfin 12 loads only the fields asked for: without ProviderIds every item comes back without them.
+                DtoOptions = new DtoOptions { Fields = new[] { ItemFields.ProviderIds }, EnableImages = false }
+            }).Items)
+            {
+                string? tmdb = item.GetProviderId(MetadataProvider.Tmdb);
+                if (!string.IsNullOrEmpty(tmdb))
+                {
+                    map.TryAdd(tmdb, item);
+                }
+            }
+
+            s_libraryMaps[(user.Id, libraryId)] = (DateTime.UtcNow, map);
+            return map;
+        }
+
+        // A library's catalogue, re-read when its file changes. A missing or unreadable file means no theme rows.
+        private Catalogue? LoadCatalogue(string library)
+        {
+            string? dir = HomeScreenSectionsPlugin.Instance?.Configuration?.ThemesDirectory;
+            if (string.IsNullOrEmpty(dir) || library.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                return null;
+            }
+
+            string path = Path.Combine(dir, library + ".json");
+            try
+            {
+                DateTime written = File.GetLastWriteTimeUtc(path);
+                if (s_catalogues.TryGetValue(path, out var cached) && cached.Written == written)
+                {
+                    return cached.Catalogue;
+                }
+
+                if (!File.Exists(path))
+                {
+                    return null;
+                }
+
+                Catalogue catalogue = JsonSerializer.Deserialize<Catalogue>(File.ReadAllText(path)) ?? new Catalogue();
+                catalogue.Themes = catalogue.Themes
+                    .Where(t => !string.IsNullOrWhiteSpace(t.Id) && !string.IsNullOrWhiteSpace(t.Name) && t.Films.Count > 0)
+                    .ToList();
+                s_catalogues[path] = (written, catalogue);
+                return catalogue;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+            {
+                m_logger.LogWarning(e, "Theme catalogue {Path} unreadable; no theme rows for {Library}", path, library);
+                return null;
+            }
+        }
+
+        private static int StableHash(string s)
+        {
+            unchecked
+            {
+                int h = 17;
+                foreach (char c in s.ToLowerInvariant())
+                {
+                    h = (h * 31) + c;
+                }
+
+                return h;
+            }
+        }
+
+        public sealed class Catalogue
+        {
+            [JsonPropertyName("themes")]
+            public List<Theme> Themes { get; set; } = new List<Theme>();
+        }
+
+        public sealed class Theme
+        {
+            [JsonPropertyName("id")]
+            public string Id { get; set; } = string.Empty;
+
+            [JsonPropertyName("name")]
+            public string Name { get; set; } = string.Empty;
+
+            [JsonPropertyName("blurb")]
+            public string? Blurb { get; set; }
+
+            [JsonPropertyName("season")]
+            public Season? Season { get; set; }
+
+            [JsonPropertyName("films")]
+            public List<Film> Films { get; set; } = new List<Film>();
+        }
+
+        public sealed class Film
+        {
+            [JsonPropertyName("title")]
+            public string? Title { get; set; }
+
+            [JsonPropertyName("year")]
+            public int? Year { get; set; }
+
+            [JsonPropertyName("tmdb")]
+            public string Tmdb { get; set; } = string.Empty;
+        }
+
+        /// <summary>A yearly window, "MM-dd" to "MM-dd" inclusive; it may run over the new year.</summary>
+        public sealed class Season
+        {
+            [JsonPropertyName("from")]
+            public string From { get; set; } = string.Empty;
+
+            [JsonPropertyName("to")]
+            public string To { get; set; } = string.Empty;
+
+            public bool Covers(DateTime day)
+            {
+                if (!TryParse(From, out int from) || !TryParse(To, out int to))
+                {
+                    return false;
+                }
+
+                int today = (day.Month * 100) + day.Day;
+                return from <= to ? today >= from && today <= to : today >= from || today <= to;
+            }
+
+            private static bool TryParse(string monthDay, out int value)
+            {
+                value = 0;
+                string[] parts = monthDay.Split('-');
+                if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int m)
+                    || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int d)
+                    || m is < 1 or > 12 || d is < 1 or > 31)
+                {
+                    return false;
+                }
+
+                value = (m * 100) + d;
+                return true;
+            }
+        }
+    }
+}

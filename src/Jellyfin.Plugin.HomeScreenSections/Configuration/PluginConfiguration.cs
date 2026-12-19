@@ -67,6 +67,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Configuration
 
         // homelab: each library's own page of rows, shown at #/home?topParentId=<library> (Library/PageContext.cs).
         public LibraryPage[] LibraryPages { get; set; } = Array.Empty<LibraryPage>();
+
+        // homelab: where the Theme rows' catalogues live, one <library>.json each (HomeScreen/Sections/ThemeSection.cs).
+        public string ThemesDirectory { get; set; } = string.Empty;
     }
 
     public enum SectionViewMode
