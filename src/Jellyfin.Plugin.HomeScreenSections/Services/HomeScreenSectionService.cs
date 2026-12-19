@@ -74,12 +74,15 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 }
             }
             
-            sectionsToReturn = sectionsToReturn.Skip((page - 1) * pageSize).Take(pageSize).ToList();
-            if ((isComplete && !userSectionsData.SectionsInProgress.Any()) || sectionsToReturn.Count == pageSize)
+            // The whole page's rows, so Auto rows alternate against their real neighbours, then this request's slice.
+            List<HomeScreenSectionInfo> laidOut = sectionsToReturn
+                .Select(x => SectionToInfo(x.Section, x.ConfiguredOrder, language))
+                .ToList();
+            ResolveAutoViewModes(laidOut);
+            List<HomeScreenSectionInfo> slice = laidOut.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+            if ((isComplete && !userSectionsData.SectionsInProgress.Any()) || slice.Count == pageSize)
             {
-                return sectionsToReturn
-                    .Select(x => SectionToInfo(x.Section, x.ConfiguredOrder, language))
-                    .ToList();
+                return slice;
             }
 
             // Return nothing if we don't have the complete picture.
@@ -298,6 +301,22 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                     userSectionsData.SectionsInProgress.Remove(orderedSections.Key, out _);
                 }
             });
+        }
+
+        // homelab: an Auto row takes the opposite shape of the row above it (the first row, Landscape's opposite:
+        // Portrait); Square and Small count as Portrait and Landscape.
+        private static void ResolveAutoViewModes(List<HomeScreenSectionInfo> rows)
+        {
+            SectionViewMode previous = SectionViewMode.Landscape;
+            foreach (HomeScreenSectionInfo row in rows)
+            {
+                if (row.ViewMode == SectionViewMode.Auto)
+                {
+                    row.ViewMode = previous == SectionViewMode.Portrait ? SectionViewMode.Landscape : SectionViewMode.Portrait;
+                }
+
+                previous = row.ViewMode is SectionViewMode.Portrait or SectionViewMode.Square ? SectionViewMode.Portrait : SectionViewMode.Landscape;
+            }
         }
 
         private HomeScreenSectionInfo SectionToInfo(IHomeScreenSection section, int configuredOrder, string? language)

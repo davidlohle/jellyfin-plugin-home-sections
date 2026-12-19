@@ -30,7 +30,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
     /// </summary>
     public class ThemeSection : IHomeScreenSection
     {
-        private const int c_maxSeasonal = 2;
+        private const int c_defaultSeasonal = 2;
         private const int c_minFilms = 6;
 
         private static readonly ConcurrentDictionary<string, (DateTime Written, Catalogue Catalogue)> s_catalogues = new();
@@ -66,6 +66,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             yield return PluginConfigurationHelper.CreateTextBox("pinned", "Pinned themes",
                 "Themes always shown first, in this order: <Library>/<theme id>, separated by commas. On home, or on a library's page above the week's draw.",
                 "AdminThemePinned");
+            yield return PluginConfigurationHelper.CreateNumberBox("seasonalLimit", "Seasonal themes per library",
+                "At most this many in-season themes from each library (home: 1, so one Christmas shelf per library).",
+                "AdminThemeSeasonalLimit", c_defaultSeasonal, false, null, 0, 10, 1);
             yield return PluginConfigurationHelper.CreateTextBox("seasonalFrom", "Seasonal themes from",
                 "On home: the libraries whose seasonal themes show while their dates cover today (names, separated by commas). A library's page always shows its own.",
                 "AdminThemeSeasonalFrom");
@@ -101,10 +104,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             IEnumerable<string> seasonalFrom = page != null
                 ? new[] { page }
                 : ParseList(HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "seasonalFrom"));
+            int seasonalLimit = HomeScreenSectionPayload.GetEffectiveIntConfig(Section ?? string.Empty, "seasonalLimit", c_defaultSeasonal);
             foreach (string lib in seasonalFrom)
             {
                 foreach (Theme theme in (LoadCatalogue(lib)?.Themes ?? new List<Theme>())
-                    .Where(t => t.Season != null && t.Season.Covers(today)).Take(c_maxSeasonal))
+                    .Where(t => t.Season != null && t.Season.Covers(today)).Take(seasonalLimit))
                 {
                     Add(lib, theme);
                 }

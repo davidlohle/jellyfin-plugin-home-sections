@@ -77,7 +77,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Configuration
         Portrait,
         Landscape,
         Square,
-        Small
+        Small,
+        // homelab: the opposite of the row above it (Portrait after Landscape and the reverse), decided when a page
+        // is laid out, so rows alternate whatever is drawn between the fixed ones.
+        Auto
     }
 
     public enum TimeframeUnit
