@@ -32,7 +32,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
         private const int c_minFilms = 6;
 
         private static readonly ConcurrentDictionary<string, (DateTime Written, Catalogue Catalogue)> s_catalogues = new();
-        private static readonly ConcurrentDictionary<(Guid User, Guid Folder), (DateTime Built, Dictionary<string, BaseItem> ByTmdb)> s_libraryMaps = new();
+        private static readonly ConcurrentDictionary<(Guid User, Guid Folder), (DateTime Built, Dictionary<string, Guid> ByTmdb)> s_libraryMaps = new();
 
         public string? Section => "Theme";
 
@@ -98,14 +98,13 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 return new QueryResult<BaseItemDto>();
             }
 
-            Dictionary<string, BaseItem> byTmdb = LibraryMap(user, libraryId);
-            List<BaseItem> items = theme.Films
-                .Select(f => byTmdb.GetValueOrDefault(f.Tmdb))
-                .Where(i => i != null)
-                .Select(i => i!)
-                .DistinctBy(i => i.Id)
-                .ToList();
-            if (items.Count < c_minFilms)
+            Dictionary<string, Guid> byTmdb = LibraryMap(user, libraryId);
+            Guid[] ids = theme.Films
+                .Select(f => byTmdb.TryGetValue(f.Tmdb, out Guid id) ? id : Guid.Empty)
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToArray();
+            if (ids.Length < c_minFilms)
             {
                 return new QueryResult<BaseItemDto>();
             }
@@ -116,6 +115,15 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 ImageTypeLimit = 1,
                 ImageTypes = new List<ImageType> { ImageType.Primary, ImageType.Thumb, ImageType.Backdrop }
             };
+
+            // The map's items were loaded with their ids alone; the row's films are loaded whole (images included),
+            // then put back in the catalogue's order.
+            Dictionary<Guid, BaseItem> loaded = m_libraryManager.GetItemList(new InternalItemsQuery(user)
+            {
+                ItemIds = ids,
+                DtoOptions = dtoOptions
+            }).ToDictionary(i => i.Id);
+            List<BaseItem> items = ids.Where(loaded.ContainsKey).Select(id => loaded[id]).ToList();
             return new QueryResult<BaseItemDto>(m_dtoService.GetBaseItemDtos(items, dtoOptions, user));
         }
 
@@ -137,14 +145,14 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
         // The library's films and shows this viewer may see, by TMDb id; rebuilt every 15 minutes, so new additions
         // join their themes within that. Queried as the other rows do: the viewer, the library's folder as parent.
-        private Dictionary<string, BaseItem> LibraryMap(User user, Guid libraryId)
+        private Dictionary<string, Guid> LibraryMap(User user, Guid libraryId)
         {
             if (s_libraryMaps.TryGetValue((user.Id, libraryId), out var cached) && DateTime.UtcNow - cached.Built < TimeSpan.FromMinutes(15))
             {
                 return cached.ByTmdb;
             }
 
-            Dictionary<string, BaseItem> map = new Dictionary<string, BaseItem>(StringComparer.Ordinal);
+            Dictionary<string, Guid> map = new Dictionary<string, Guid>(StringComparer.Ordinal);
             if (m_libraryManager.GetParentItem(libraryId, user.Id) is not Folder folder)
             {
                 folder = m_libraryManager.GetUserRootFolder();
@@ -162,7 +170,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 string? tmdb = item.GetProviderId(MetadataProvider.Tmdb);
                 if (!string.IsNullOrEmpty(tmdb))
                 {
-                    map.TryAdd(tmdb, item);
+                    map.TryAdd(tmdb, item.Id);
                 }
             }
 
