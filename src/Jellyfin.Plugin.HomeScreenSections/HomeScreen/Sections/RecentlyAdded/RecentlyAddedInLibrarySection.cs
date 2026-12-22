@@ -296,7 +296,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                         .Distinct()
                         .ToArray();
 
-                    displayItem = m_libraryManager.GetItemById(seasonIds.Length == 1 ? seasonIds[0] : seriesGroup.Key);
+                    displayItem = m_libraryManager.GetItemById<BaseItem>(seasonIds.Length == 1 ? seasonIds[0] : seriesGroup.Key, user); // homelab: as the viewer, since a season or series can be rated above its episodes
                 }
 
                 if (displayItem is not null)

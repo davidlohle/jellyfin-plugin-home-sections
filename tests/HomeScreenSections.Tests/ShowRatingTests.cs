@@ -56,7 +56,19 @@ public sealed class ShowRatingTests
         Assert.Equal([_allowed], Row(section, null));
     }
 
-    // Two seasons, each with its first episode, so that the row shows the series.
+    [Fact]
+    public void Recently_Added_In_Library_leaves_out_a_show_the_viewers_rating_hides()
+    {
+        _plugin.Save(new PluginConfiguration
+        {
+            SectionSettings = [new SectionSettings { SectionId = "RecentlyAddedInLibrary", Enabled = true, PluginConfigurations = [new PluginConfigurationEntry { Key = "groupEpisodes", Value = "true", Type = "boolean" }] }]
+        });
+        RecentlyAddedInLibrarySection section = new(Fake<IUserViewManager>.Create().Proxy, _server.Users.Proxy, _server.Libraries.Proxy, Dtos(), Fake<IServiceProvider>.Create().Proxy);
+
+        Assert.Equal([_allowed], Row(section, _library.ToString()));
+    }
+
+    // Two seasons, each with its first episode, so that both rows show the series.
     private Guid AddShow(string name, bool open)
     {
         Guid show = _server.Add(new Series { Id = Guid.NewGuid(), Name = name }, open);
@@ -80,7 +92,7 @@ public sealed class ShowRatingTests
         return show;
     }
 
-    private Guid[] Row(NewShowsSection section, string? data)
+    private Guid[] Row(IHomeScreenSection section, string? data)
         => [.. section.GetResults(new HomeScreenSectionPayload { UserId = _server.Alice.Id, AdditionalData = data }, new QueryCollection()).Items.Select(i => i.Id)];
 
     private static IDtoService Dtos() => Fake<IDtoService>.Create().On("GetBaseItemDto", args => new BaseItemDto { Id = ((BaseItem)args[0]!).Id }).Proxy;
