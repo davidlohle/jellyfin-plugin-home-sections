@@ -61,6 +61,7 @@
     <ItemGroup>
       <EmbeddedResource Include="Config\settings.html" />
       <EmbeddedResource Include="Controllers\loadSections.js" />
+      <EmbeddedResource Include="WebClient\home-chunk.json" />
       <None Remove="Configuration\config.html" />
       <EmbeddedResource Include="Configuration\config.html" />
       <None Remove="Configuration\config.css" />

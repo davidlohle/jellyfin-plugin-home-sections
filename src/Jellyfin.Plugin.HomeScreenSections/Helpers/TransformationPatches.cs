@@ -2,13 +2,19 @@
 using System.Text.RegularExpressions;
 using Jellyfin.Plugin.HomeScreenSections.Attributes;
 using Jellyfin.Plugin.HomeScreenSections.Model;
+using Jellyfin.Plugin.HomeScreenSections.WebClient;
 using MediaBrowser.Common.Net;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Jellyfin.Plugin.HomeScreenSections.Helpers
 {
     public static class TransformationPatches
     {
+        // homelab: only into a script that has the names used below, and never at the page's expense (WebClient/HomeChunk.cs).
         public static string LoadSections(PatchRequestPayload content)
+            => HomeScreenSectionsPlugin.Instance.ServiceProvider.GetRequiredService<HomeChunk>().Change(content, JellyfinVersionAttribute.GetVersion(), InsertLoadSections);
+
+        private static string InsertLoadSections(PatchRequestPayload content)
         {
             // replace `",loadSections:` with itself followed by our function followed by `",originalLoadSections:`
             Stream replacementStream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"{typeof(HomeScreenSectionsPlugin).Namespace}.Controllers.loadSections.js")!;

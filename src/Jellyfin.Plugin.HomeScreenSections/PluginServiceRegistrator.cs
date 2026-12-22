@@ -4,6 +4,7 @@ using Jellyfin.Plugin.HomeScreenSections.HomeScreen;
 using Jellyfin.Plugin.HomeScreenSections.JellyfinVersionSpecific;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Services;
+using Jellyfin.Plugin.HomeScreenSections.WebClient;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
@@ -34,6 +35,7 @@ namespace Jellyfin.Plugin.HomeScreenSections
             // homelab: rows' answers per viewer and page, and their warm-up after a start.
             serviceCollection.TryAddSingleton(TimeProvider.System);
             serviceCollection.AddSingleton<ThemeCatalogues>();
+            serviceCollection.AddSingleton<HomeChunk>();
             serviceCollection.AddSingleton<SectionResultCache>();
             serviceCollection.AddHostedService(services => services.GetRequiredService<SectionResultCache>());
             serviceCollection.AddHostedService<SectionWarmupService>();

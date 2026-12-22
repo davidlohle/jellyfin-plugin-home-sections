@@ -96,6 +96,12 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 }
             }
             
+            // homelab: index.html's alone means no script to change (WebClient/HomeChunk.cs is only asked about one that is found).
+            if (payloads.Count == 1)
+            {
+                m_logger.LogError("Home Screen Sections: no script of the web client in {WebPath} has \",loadSections:\", so its rows are off and Jellyfin's own home shows", m_applicationPaths.WebPath);
+            }
+
             Assembly? fileTransformationAssembly =
                 AssemblyLoadContext.All.SelectMany(x => x.Assemblies).FirstOrDefault(x =>
                     x.FullName?.Contains(".FileTransformation") ?? false);

@@ -1,0 +1,12 @@
+{
+  "about": "What Controllers/loadSections.js and Helpers/TransformationPatches.cs rely on in the web client's home script, by the Jellyfin version the plugin is built for. The names are the minifier's, so they can change with any web build. WebClient/HomeChunk.cs checks them before the script is changed, and a web client's build can check its output against this file. Every pattern (a regular expression, for .NET and JavaScript alike) must be found in the module that holds ',loadSections:'.",
+  "12.": [
+    { "name": "r and the exported object", "patterns": ["^[{,]\\d+:function\\(\\w+,\\w+,r\\)\\{", "\\bvar [\\w$]+=\\{[^{}]*,loadSections:"] },
+    { "name": "r(46782), the layout manager", "patterns": ["(?<![\\w$.])i=r\\(46782\\)", "(?<![\\w$.])i\\.A\\.tv\\b"] },
+    { "name": "p, the card builder", "patterns": ["(?<![\\w$.])p=r\\(\\d+\\)", "(?<![\\w$.])p\\.Ay\\.getCardsHtml\\(\\{items:"] },
+    { "name": "T, the router", "patterns": ["(?<![\\w$.])T=r\\(\\d+\\)", "(?<![\\w$.])T\\.appRouter\\.getRouteUrl\\("] },
+    { "name": "I, the card shapes", "patterns": ["(?<![\\w$.])I=r\\(\\d+\\)", "\"Book\"===\\w+\\?\\(0,I\\.xK\\)\\(\\w+\\):\\(0,I\\.UI\\)\\(", "\"homevideos\"===\\w+\\?\\(0,I\\.zP\\)\\("] },
+    { "name": "s, the translations", "patterns": ["(?<![\\w$.])s=r\\(\\d+\\)", "(?<![\\w$.])s\\.Ay\\.translate\\("] },
+    { "name": "u, b and l, imported modules", "patterns": ["(?<![\\w$.])u=r\\(\\d+\\)", "(?<![\\w$.])b=r\\(\\d+\\)", "(?<![\\w$.])l=r\\(\\d+\\)"] }
+  ]
+}
