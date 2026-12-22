@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
@@ -500,17 +499,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             }
         }
 
-        // What a theme shelf is built from besides the library: the day (the weekly draw, the seasonal windows) and the
-        // catalogue files.
         private string CatalogueOf(string section)
-        {
-            if (!s_catalogueRows.Contains(section))
-            {
-                return string.Empty;
-            }
-
-            string day = m_time.GetUtcNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            return day + "\n" + CatalogueFiles.VersionOfAll(HomeScreenSectionsPlugin.Instance?.Configuration?.ThemesDirectory);
-        }
+            => s_catalogueRows.Contains(section)
+                ? CatalogueFiles.VersionToday(HomeScreenSectionsPlugin.Instance?.Configuration?.ThemesDirectory, m_time)
+                : string.Empty;
     }
 }

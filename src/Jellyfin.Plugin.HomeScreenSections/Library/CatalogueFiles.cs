@@ -54,6 +54,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Library
             }
         }
 
+        /// <summary>What theme shelves are made from besides the library: the day (the weekly draw, the seasons) and the catalogues.</summary>
+        public static string VersionToday(string? directory, TimeProvider time)
+            => time.GetUtcNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\n" + VersionOfAll(directory);
+
         /// <summary>
         /// The versions of every catalogue in the directory, as one value; empty when there is no directory. Never throws for
         /// a directory it can't use: a page asks for this too, and is only without themes then.

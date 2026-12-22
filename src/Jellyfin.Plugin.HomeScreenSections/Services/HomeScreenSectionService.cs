@@ -8,6 +8,7 @@ using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.HomeScreenSections.Services
@@ -20,13 +21,15 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         private readonly ITranslationManager m_translationManager;
         private readonly UserSectionsDataCache m_dataCache;
         private readonly TimeProvider m_time;
+        private readonly IUserManager m_userManager;
         private readonly Lock m_pages = new Lock(); // homelab: held while a page is found, added or forgotten in m_dataCache's maps, which belong together
     
-        public HomeScreenSectionService(TimeProvider time, IHomeScreenManager homeScreenManager,
+        public HomeScreenSectionService(TimeProvider time, IUserManager userManager, IHomeScreenManager homeScreenManager,
             ILogger<HomeScreenSectionsPlugin> logger, ITranslationManager translationManager,
             UserSectionsDataCache dataCache, IServerConfigurationManager _configurationManager)
         {
             m_time = time;
+            m_userManager = userManager;
             m_homeScreenManager = homeScreenManager;
             m_logger = logger;
             m_translationManager = translationManager;
@@ -45,7 +48,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             // as we've received a request for it.
             userSectionsData.LastAccessed = DateTime.UtcNow;
             if (m_dataCache.PageHashExpiry.TryGetValue(pageHash, out DateTime expiry)) // homelab: it may have been forgotten since
-                m_dataCache.PageHashExpiry.TryUpdate(pageHash, DateTime.UtcNow.AddHours(1), expiry); // TODO: In a future update we should make this configurable.
+                m_dataCache.PageHashExpiry.TryUpdate(pageHash, m_time.GetUtcNow().UtcDateTime.AddHours(1), expiry); // TODO: In a future update we should make this configurable.
             
             bool isBuilt = userSectionsData.SectionsInProgress.IsEmpty; // homelab: asked before looking at what there is, or a row that finishes in between is neither in progress nor here
             // Check if the userSectionsData has the data we're after
@@ -99,7 +102,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             Guid pageHash = Guid.NewGuid();
             m_dataCache.PageHashOwnerIds.TryAdd(pageHash, userId);
             m_dataCache.PageHashLibraries.TryAdd(pageHash, PageContext.Library ?? string.Empty);
-            m_dataCache.PageHashExpiry.TryAdd(pageHash, DateTime.UtcNow.AddHours(1)); // TODO: In a future update we should make this configurable.
+            m_dataCache.PageHashExpiry.TryAdd(pageHash, m_time.GetUtcNow().UtcDateTime.AddHours(1)); // TODO: In a future update we should make this configurable.
             
             return pageHash;
         }
@@ -107,7 +110,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         public async Task<List<HomeScreenSectionInfo>?> MonitorLiveUpdatedSectionsForUser(Guid userId, string? language, int page, int? pageSize = null, Guid? pageHash = null, CancellationToken cancellationToken = default)
         {
             // Kick off the task to remove the expired "temp" user caches to avoid a memory leak.
-            Task.Run(() => ClearExpiredUserCaches(userId));
+            ForgetExpiredPages(); // homelab: everyone's, and all that's kept of them
+
+            PageInputs inputs = PageInputs.Now(m_userManager.GetUserById(userId), m_time);
 
             // homelab: one request builds a page and the rest wait for it, for a limited time (Data/PageBuild.cs).
             bool isBuilder;
@@ -122,8 +127,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 }
 
                 isPartWanted = pageHash != null;
-                pageHash ??= GetActiveTempPageCacheForUser(userId) ?? GeneratePageHash(userId);
-                cache = m_dataCache.Cache.GetOrAdd(pageHash.Value, _ => new UserSectionsData { UserId = userId, MaxOrderIndex = 0 });
+                pageHash ??= GetActiveTempPageCacheForUser(userId, inputs) ?? GeneratePageHash(userId);
+                cache = m_dataCache.Cache.GetOrAdd(pageHash.Value, _ => new UserSectionsData { UserId = userId, MaxOrderIndex = 0, Inputs = inputs });
                 isBuilder = cache.Build.TryBegin();
             }
 
@@ -174,6 +179,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         {
             try
             {
+                using IDisposable access = AccessContext.Enter(page.Inputs?.Access);
                 CacheSectionsForUser(userId, page);
                 page.Build.Step();
                 return true;
@@ -354,37 +360,31 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             return info;
         }
 
-        private async Task ClearExpiredUserCaches(Guid userId)
+        // homelab: a minute late, so that a page picked just before it expired isn't gone before it's read.
+        private void ForgetExpiredPages()
         {
-            await Task.Yield();
-            
-            Guid[] userPageHashes = m_dataCache.PageHashOwnerIds
-                .Where(x => x.Value == userId)
-                .Select(x => x.Key)
-                .ToArray();
-            Guid[] expiredPageHashes = m_dataCache.PageHashExpiry
-                .Where(x => userPageHashes.Any(y => y == x.Key))
-                .Where(x => x.Value < DateTime.UtcNow)
-                .Select(x => x.Key)
-                .ToArray();
-
-            foreach (Guid pageHash in expiredPageHashes)
+            DateTime limit = m_time.GetUtcNow().UtcDateTime.AddMinutes(-1);
+            foreach ((Guid pageHash, DateTime expiry) in m_dataCache.PageHashExpiry)
             {
-                m_dataCache.Cache.TryRemove(pageHash, out _);
+                if (expiry < limit)
+                {
+                    ForgetPage(pageHash);
+                }
             }
         }
 
-        private Guid? GetActiveTempPageCacheForUser(Guid userId)
+        private Guid? GetActiveTempPageCacheForUser(Guid userId, PageInputs inputs)
         {
             string library = PageContext.Library ?? string.Empty;
             Guid[] userPageHashes = m_dataCache.PageHashOwnerIds
                 .Where(x => x.Value == userId)
                 .Where(x => m_dataCache.PageHashLibraries.TryGetValue(x.Key, out string? l) && l == library)
+                .Where(x => m_dataCache.Cache.TryGetValue(x.Key, out UserSectionsData? kept) && kept.Inputs == inputs) // homelab: made from what is so now
                 .Select(x => x.Key)
                 .ToArray();
             Guid[] activePageHashes = m_dataCache.PageHashExpiry
                 .Where(x => userPageHashes.Any(y => y == x.Key))
-                .Where(x => x.Value > DateTime.UtcNow)
+                .Where(x => x.Value > m_time.GetUtcNow().UtcDateTime)
                 .OrderByDescending(x => x.Value)
                 .Select(x => x.Key)
                 .ToArray();

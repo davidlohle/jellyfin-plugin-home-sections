@@ -1,10 +1,13 @@
+using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Data;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using Jellyfin.Plugin.HomeScreenSections.Services;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Querying;
@@ -36,7 +39,7 @@ public sealed class PageBuildTests
             .On("GetSectionTypes", _ => new IHomeScreenSection[] { _first, _second })
             .On("GetUserSettings", _ => _brokenSettingsFile != null ? throw _brokenSettingsFile
                 : new ModularHomeUserSettings { EnabledSections = [.. _plugin.Plugin.Configuration.SectionSettings.Where(s => s.Enabled).Select(s => s.SectionId)] });
-        _service = new HomeScreenSectionService(_time, manager.Proxy, NullLogger<HomeScreenSectionsPlugin>.Instance,
+        _service = new HomeScreenSectionService(_time, Fake<IUserManager>.Create().On("GetUserById", args => (Guid)args[0]! == _alice.Id ? _alice : null).Proxy, manager.Proxy, NullLogger<HomeScreenSectionsPlugin>.Instance,
             Fake<ITranslationManager>.Create().On("Translate", args =>
             {
                 _whileListing();
@@ -207,6 +210,105 @@ public sealed class PageBuildTests
         await Page();
 
         Assert.Equal(asked, _first.Asked);
+    }
+
+    [Fact]
+    public async Task A_saved_setting_shows_on_the_next_visit()
+    {
+        await Page();
+        PluginConfiguration settings = new() { SectionSettings = [new SectionSettings { SectionId = "Second", Enabled = true, OrderIndex = 1, LowerLimit = 1, UpperLimit = 1 }] };
+        _plugin.Save(settings);
+
+        Assert.Equal(["Second"], await Page());
+    }
+
+    [Fact]
+    public async Task A_change_to_what_the_viewer_may_see_builds_their_page_again()
+    {
+        await Page();
+        _alice.SetPreference(PreferenceKind.EnabledFolders, ["one"]);
+
+        await Page();
+        await Page();
+
+        Assert.Equal(2, _first.Built);
+    }
+
+    [Fact]
+    public async Task Statistics_computed_for_a_viewer_whose_access_changed_since_are_not_kept_as_theirs()
+    {
+        PerUserComputedStatsCache statistics = new(Fake<IUserDataManager>.Create().Proxy, NullLogger<PerUserComputedStatsCache>.Instance, _time,
+            Fake<IUserManager>.Create().On("GetUserById", _ => _alice).Proxy);
+        int shown = 0;
+        _alice.MaxParentalRatingScore = 100;
+        _first.WhileBuilding = () =>
+        {
+            // As the genre and studio rows do: they load the viewer, then ask for statistics computed with that viewer.
+            int? loaded = _alice.MaxParentalRatingScore;
+            _alice.MaxParentalRatingScore = 6; // tightened between the two
+            Assert.True(statistics.TryGetOrCompute(_alice.Id, "scores", TimeSpan.FromHours(24), () => loaded ?? 0, out shown));
+        };
+
+        await Page();
+        Assert.Equal(100, shown);
+        await Page();
+
+        Assert.Equal(6, shown);
+    }
+
+    [Fact]
+    public async Task A_page_with_themes_is_built_again_on_a_new_day_and_a_changed_catalogue_and_others_are_not()
+    {
+        string themes = _plugin.Scratch("themes");
+        ConfigMapDirectory catalogues = new(themes);
+        catalogues.Write(("Films.json", "one"));
+        PluginConfiguration settings = _plugin.Plugin.Configuration;
+        _time.SetUtcNow(new DateTimeOffset(_time.GetUtcNow().UtcDateTime.Date.AddDays(1).AddHours(23.75), TimeSpan.Zero));
+
+        _plugin.Save(new PluginConfiguration { ThemesDirectory = catalogues.Path, SectionSettings = settings.SectionSettings });
+        await Page();
+        catalogues.Write(("Films.json", "another"));
+        await Page();
+        _time.Advance(TimeSpan.FromMinutes(30));
+        await Page();
+        Assert.Equal(1, _first.Built);
+
+        _plugin.Save(new PluginConfiguration
+        {
+            ThemesDirectory = catalogues.Path,
+            SectionSettings = [.. settings.SectionSettings, new SectionSettings { SectionId = "Theme", Enabled = true, OrderIndex = 3 }]
+        });
+        await Page();
+        await Page();
+        Assert.Equal(2, _first.Built);
+        catalogues.Write(("Films.json", "a third"));
+        await Page();
+        Assert.Equal(3, _first.Built);
+        for (int i = 0; i < 48; i++)
+        {
+            _time.Advance(TimeSpan.FromMinutes(30)); // visits often enough to keep the page
+            await Page();
+        }
+
+        Assert.Equal(4, _first.Built);
+    }
+
+    [Fact]
+    public async Task A_page_nobody_asks_for_leaves_nothing_behind()
+    {
+        for (int visit = 0; visit < 3; visit++)
+        {
+            await Page();
+            _time.Advance(TimeSpan.FromMinutes(62));
+        }
+
+        await Page();
+
+        Assert.Equal(4, _first.Built);
+        Guid page = Assert.Single(_pages.Cache.Keys);
+        Assert.Equal([page], _pages.PageHashOwnerIds.Keys);
+        Assert.Equal([page], _pages.PageHashExpiry.Keys);
+        Assert.Equal([page], _pages.PageHashLibraries.Keys);
     }
 
     [Fact]
