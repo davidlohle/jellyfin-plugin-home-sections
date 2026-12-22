@@ -141,7 +141,7 @@ public sealed class ThemeSectionTests
         }));
         using IDisposable page = PageContext.Enter("Films");
         _time.SetUtcNow(new DateTimeOffset(2026, 12, 28, 0, 0, 0, TimeSpan.Zero)); // a Monday
-        string?[] monday = Shelves();
+        string[] monday = Shelves();
         _time.SetUtcNow(new DateTimeOffset(2027, 1, 3, 23, 0, 0, TimeSpan.Zero)); // the same ISO week's Sunday
 
         Assert.Equal(monday, Shelves());
@@ -207,7 +207,7 @@ public sealed class ThemeSectionTests
 
     private static object[] Films() => [.. Enumerable.Range(1, 8).Select(i => new { tmdb = $"{i}", title = $"Film {i}" })];
 
-    private string?[] Shelves() => [.. NewSection().CreateInstances(_server.Alice.Id, 4).Select(s => s.DisplayText)];
+    private string[] Shelves() => [.. NewSection().CreateInstances(_server.Alice.Id, 4).Select(s => s.DisplayText!)];
 
     private ThemeSection NewSection() => new(_server.Users.Proxy, _server.Libraries.Proxy,
         Fake<IDtoService>.Create().On("GetBaseItemDtos", args => ((IEnumerable<BaseItem>)args[0]!).Select(i => new BaseItemDto { Id = i.Id }).ToArray()).Proxy, new ThemeCatalogues(_time, NullLogger<ThemeCatalogues>.Instance), _time);

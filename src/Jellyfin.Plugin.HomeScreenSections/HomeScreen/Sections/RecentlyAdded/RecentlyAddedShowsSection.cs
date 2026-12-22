@@ -11,15 +11,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
 {
-    public class RecentlyAddedShowsSection : RecentlyAddedSectionBase
+    // homelab: partial, for RecentlyAddedShowsSection.Dating.cs.
+    public sealed partial class RecentlyAddedShowsSection : RecentlyAddedSectionBase
     {
-        private const int c_showLimit = 16;
-        private const int c_episodeLimit = 100;
-        private const int c_lookbackDays = 7;
-        private const int c_lookbackGrowth = 4;
-        private const int c_lookbackSteps = 4;
-        private const int c_directLookupLimit = 32;
-
         private readonly ILogger<RecentlyAddedShowsSection> m_logger;
         
         public override string? Section => "RecentlyAddedShows";
@@ -66,7 +60,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
 
             if (itemType == "shows")
             {
-                return GetShowItems(user, dtoOptions, folders, isPlayed);
+                return GetShowItems(user, dtoOptions, folders, isPlayed).Select(x => x.Item); // homelab: with their dates
             }
 
             if (itemType == "episodes")
@@ -77,18 +71,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
             return Enumerable.Empty<BaseItem>();
         }
 
-        internal override IEnumerable<(BaseItem Item, DateTime SortDate)> GetDatedItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders, bool? isPlayed, HomeScreenSectionPayload payload)
-        {
-            return GetDatedShowItems(user, dtoOptions, folders, isPlayed);
-        }
-
-        private IEnumerable<BaseItem> GetShowItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders,
-            bool? isPlayed)
-        {
-            return GetDatedShowItems(user, dtoOptions, folders, isPlayed).Select(x => x.Item);
-        }
-
-        private IEnumerable<(BaseItem Item, DateTime SortDate)> GetDatedShowItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders,
+        private (BaseItem Item, DateTime SortDate)[] GetShowItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders,
             bool? isPlayed)
         {
             IEnumerable<BaseItem> candidateShows = folders.SelectMany(x =>
@@ -118,121 +101,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                 candidateShows = candidateShows.Where(x => x.IsPlayedVersionSpecific(user) == isPlayed.Value);
             }
 
-            BaseItem[] shows = candidateShows.ToArray();
-            Guid[] topParentIds = m_libraryManager.RootFolder.Children.Select(x => x.Id).ToArray();
-
-            if (topParentIds.Length == 0 || shows.Length <= c_directLookupLimit)
-            {
-                return shows
-                    .Select(x => (Item: x, SortDate: GetSortDateForItem(x, user, dtoOptions)))
-                    .OrderByDescending(x => x.SortDate)
-                    .Take(c_showLimit);
-            }
-
-            Dictionary<Guid, DateTime> sortDates = new Dictionary<Guid, DateTime>();
-            DateTime now = DateTime.UtcNow;
-
-            for (int step = 0; ; step++)
-            {
-                bool lastStep = step == c_lookbackSteps - 1;
-                DateTime oldestRequested = now.AddDays(-c_lookbackDays * Math.Pow(c_lookbackGrowth, step));
-                int episodeLimit = c_episodeLimit * (int)Math.Pow(c_lookbackGrowth, step);
-
-                Dictionary<string, DateTime> newestEpisodes = new Dictionary<string, DateTime>(StringComparer.Ordinal);
-                DateTime oldestSeen = oldestRequested;
-
-                foreach (Guid topParentId in topParentIds)
-                {
-                    IReadOnlyList<BaseItem> episodes = m_libraryManager.GetItemList(new InternalItemsQuery(user)
-                    {
-                        TopParentIds = new[] { topParentId },
-                        IncludeItemTypes = new[] { BaseItemKind.Episode },
-                        OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
-                        DtoOptions = new DtoOptions(false) { EnableImages = false, EnableUserData = false },
-                        IsMissing = false,
-                        IsVirtualItem = false,
-                        EnableTotalRecordCount = false,
-                        GroupByPresentationUniqueKey = false,
-                        MinDateCreated = oldestRequested,
-                        Limit = episodeLimit
-                    });
-
-                    foreach (Episode episode in episodes.OfType<Episode>())
-                    {
-                        string? seriesKey = episode.SeriesPresentationUniqueKey;
-
-                        if (!string.IsNullOrEmpty(seriesKey)
-                            && (!newestEpisodes.TryGetValue(seriesKey, out DateTime newest) || episode.DateCreated > newest))
-                        {
-                            newestEpisodes[seriesKey] = episode.DateCreated;
-                        }
-                    }
-
-                    if (episodes.Count >= episodeLimit && episodes[^1].DateCreated > oldestSeen)
-                    {
-                        oldestSeen = episodes[^1].DateCreated;
-                    }
-                }
-
-                (BaseItem Show, DateTime LatestPossible)[] byLatestPossible = shows
-                    .Select(x => (Show: x, LatestPossible: GetLatestPossibleSortDate(x, newestEpisodes, oldestSeen)))
-                    .OrderByDescending(x => x.LatestPossible)
-                    .ToArray();
-
-                bool lookFurtherBack = false;
-
-                foreach ((BaseItem show, DateTime latestPossible) in byLatestPossible)
-                {
-                    if (sortDates.Count >= c_showLimit
-                        && latestPossible < sortDates.Values.OrderByDescending(x => x).ElementAt(c_showLimit - 1))
-                    {
-                        break;
-                    }
-
-                    if (sortDates.ContainsKey(show.Id))
-                    {
-                        continue;
-                    }
-
-                    if (latestPossible <= oldestSeen && !lastStep && shows.Length - sortDates.Count > c_directLookupLimit)
-                    {
-                        lookFurtherBack = true;
-                        break;
-                    }
-
-                    sortDates[show.Id] = GetSortDateForItem(show, user, dtoOptions);
-                }
-
-                if (!lookFurtherBack)
-                {
-                    break;
-                }
-            }
-
-            return shows
-                .Where(x => sortDates.ContainsKey(x.Id))
-                .Select(x => (Item: x, SortDate: sortDates[x.Id]))
-                .OrderByDescending(x => x.SortDate)
-                .Take(c_showLimit);
-        }
-
-        private static DateTime GetLatestPossibleSortDate(BaseItem show, Dictionary<string, DateTime> newestEpisodes, DateTime oldestSeen)
-        {
-            string? seriesKey = (show as Series)?.GetPresentationUniqueKey();
-
-            if (string.IsNullOrEmpty(seriesKey))
-            {
-                return DateTime.MaxValue;
-            }
-
-            DateTime latestPossible = show.DateCreated > oldestSeen ? show.DateCreated : oldestSeen;
-
-            if (newestEpisodes.TryGetValue(seriesKey, out DateTime newestEpisode) && newestEpisode > latestPossible)
-            {
-                latestPossible = newestEpisode;
-            }
-
-            return latestPossible;
+            // homelab: the same 16, without dating every show (RecentlyAddedShowsSection.Dating.cs).
+            return TakeNewest(candidateShows.ToArray(), folders, user, dtoOptions);
         }
 
         private IEnumerable<BaseItem> GetEpisodeItems(User? user, DtoOptions dtoOptions, VirtualFolderInfo[] folders,
