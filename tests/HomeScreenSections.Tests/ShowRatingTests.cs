@@ -49,11 +49,22 @@ public sealed class ShowRatingTests
     [Fact]
     public void New_Shows_leaves_out_a_show_the_viewers_rating_hides()
     {
+        Assert.Equal([_allowed], Row(NewShows(), null));
+    }
+
+    [Fact]
+    public void New_Shows_leaves_out_an_episode_that_has_no_series()
+    {
+        _episodes.Add(new Episode { Id = Guid.NewGuid(), ParentIndexNumber = 1, IndexNumber = 1, PremiereDate = s_now.UtcDateTime.AddDays(-1), DateCreated = s_now.UtcDateTime });
+
+        Assert.Equal([_allowed], Row(NewShows(), null));
+    }
+
+    private NewShowsSection NewShows()
+    {
         _plugin.Save(new PluginConfiguration());
         RecentlyAddedShowsSection shows = new(Fake<IUserViewManager>.Create().Proxy, _server.Users.Proxy, _server.Libraries.Proxy, Dtos(), Fake<IServiceProvider>.Create().Proxy, NullLogger<RecentlyAddedShowsSection>.Instance);
-        NewShowsSection section = new(Fake<IHomeScreenManager>.Create().On("GetSection", _ => shows).Proxy, _server.Users.Proxy, _server.Libraries.Proxy, Dtos(), new FakeTimeProvider(s_now));
-
-        Assert.Equal([_allowed], Row(section, null));
+        return new(Fake<IHomeScreenManager>.Create().On("GetSection", _ => shows).Proxy, _server.Users.Proxy, _server.Libraries.Proxy, Dtos(), new FakeTimeProvider(s_now));
     }
 
     [Fact]

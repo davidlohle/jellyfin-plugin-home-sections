@@ -189,6 +189,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
         private static void KeepEarliest(Dictionary<(string ShowKey, int SeasonNumber), SeasonPremiere> premieres, SeasonPremiere premiere)
         {
+            if (premiere.SeriesId == Guid.Empty)
+            {
+                return; // nothing to show it as, and Jellyfin throws when asked for an empty id
+            }
+
             (string, int) key = (premiere.ShowKey, premiere.SeasonNumber);
 
             if (!premieres.TryGetValue(key, out SeasonPremiere? known) || premiere.Date < known.Date)
