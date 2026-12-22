@@ -87,18 +87,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 return new QueryResult<BaseItemDto>();
             }
 
-            IReadOnlyList<BaseItem> fullItems = LibraryManager.GetItemList(new InternalItemsQuery
-            {
-                ItemIds = itemIds,
-                DtoOptions = dtoOptions
-            });
+            IReadOnlyList<BaseItem> orderedItems = LibraryManager.GetItemsInOrder(user, itemIds, dtoOptions); // homelab: nothing for no ids
 
-            List<BaseItem?> orderedItems = itemIds
-                .Select(id => fullItems.FirstOrDefault(i => i.Id == id))
-                .Where(i => i != null)
-                .ToList();
-
-            return new QueryResult<BaseItemDto>(DtoService.GetBaseItemDtos(orderedItems!, dtoOptions, user));
+            return new QueryResult<BaseItemDto>(DtoService.GetBaseItemDtos(orderedItems, dtoOptions, user));
         }
 
         private Guid[] ComputeInProgressCollectionIds(User user)

@@ -145,20 +145,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Latest
             // Fetch the full series objects with proper DtoOptions for images
             var seriesIds = selectedSeries.OrderByDescending(x => x.LatestPremiereDate).Select(x => x.SeriesId);
             var seriesIdArray = seriesIds.ToArray();
-            var seriesItems = m_libraryManager.GetItemList(new InternalItemsQuery(user)
-            {
-                ItemIds = seriesIdArray,
-                DtoOptions = dtoOptions
-            });
-            
-            // Maintain the order from our sorted list
-            var orderedSeries = seriesIdArray
-                .Select(id => seriesItems.FirstOrDefault(s => s.Id == id))
-                .Where(s => s != null)
-                .ToList();
+            var orderedSeries = m_libraryManager.GetItemsInOrder(user, seriesIdArray, dtoOptions); // homelab: nothing for no ids
             
             return new QueryResult<BaseItemDto>(Array.ConvertAll(orderedSeries.ToArray(),
-                i => m_dtoService.GetBaseItemDto(i!, dtoOptions, user)));
+                i => m_dtoService.GetBaseItemDto(i, dtoOptions, user)));
         }
 
         protected override LatestSectionBase CreateInstance()

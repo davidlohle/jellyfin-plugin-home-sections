@@ -102,19 +102,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             
             // Fetch full items with images
             var itemIds = boxsets.Select(r => r.Id).ToArray();
-            var fullItems = LibraryManager.GetItemList(new InternalItemsQuery(user)
-            {
-                ItemIds = itemIds,
-                DtoOptions = dtoOptions
-            });
+            var orderedItems = LibraryManager.GetItemsInOrder(user, itemIds, dtoOptions); // homelab: nothing for no ids
 
-            // Maintain order
-            var orderedItems = itemIds
-                .Select(id => fullItems.FirstOrDefault(i => i.Id == id))
-                .Where(i => i != null)
-                .ToList();
-
-            return new QueryResult<BaseItemDto>(DtoService.GetBaseItemDtos(orderedItems!, dtoOptions, user));
+            return new QueryResult<BaseItemDto>(DtoService.GetBaseItemDtos(orderedItems, dtoOptions, user));
         }
 
         public IEnumerable<IHomeScreenSection> CreateInstances(Guid? userId, int instanceCount)

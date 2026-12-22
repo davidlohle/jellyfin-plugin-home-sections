@@ -117,18 +117,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 .ToList();
 
             Guid[] itemIds = shuffledResults.Select(r => r.ItemId).ToArray();
-            IReadOnlyList<BaseItem> fullItems = LibraryManager.GetItemList(new InternalItemsQuery(user)
-            {
-                ItemIds = itemIds,
-                DtoOptions = dtoOptions
-            });
+            IReadOnlyList<BaseItem> orderedItems = LibraryManager.GetItemsInOrder(user, itemIds, dtoOptions); // homelab: nothing for no ids
 
-            List<BaseItem?> orderedItems = itemIds
-                .Select(id => fullItems.FirstOrDefault(i => i.Id == id))
-                .Where(i => i != null)
-                .ToList();
-
-            return new QueryResult<BaseItemDto>(DtoService.GetBaseItemDtos(orderedItems!, dtoOptions, user));
+            return new QueryResult<BaseItemDto>(DtoService.GetBaseItemDtos(orderedItems, dtoOptions, user));
         }
 
         private List<(Guid ItemId, DateTime? LastPlayed)> ComputeCandidates(User user, DtoOptions dtoOptions)
