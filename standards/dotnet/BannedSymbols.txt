@@ -1,0 +1,51 @@
+M:System.Threading.Thread.Sleep(System.Int32);Blocks a thread. await Task.Delay(delay, timeProvider, token).
+M:System.Threading.Thread.Sleep(System.TimeSpan);Blocks a thread. await Task.Delay(delay, timeProvider, token).
+P:System.DateTime.Now;Local time. Use the injected TimeProvider: GetUtcNow().
+P:System.DateTime.Today;Local time. Use the injected TimeProvider: GetUtcNow().
+P:System.DateTimeOffset.Now;Local time. Use the injected TimeProvider: GetUtcNow().
+P:System.DateTime.UtcNow;Untestable clock. Use the injected TimeProvider: GetUtcNow().
+P:System.DateTimeOffset.UtcNow;Untestable clock. Use the injected TimeProvider: GetUtcNow().
+M:System.Net.Http.HttpClient.#ctor;Use IHttpClientFactory (Jellyfin registers it): CreateClient(NamedClient.Default).
+M:System.Net.Http.HttpClient.#ctor(System.Net.Http.HttpMessageHandler);Use IHttpClientFactory (Jellyfin registers it).
+M:System.Net.Http.HttpClient.#ctor(System.Net.Http.HttpMessageHandler,System.Boolean);Use IHttpClientFactory (Jellyfin registers it).
+P:System.Net.Http.HttpClient.DefaultRequestHeaders;The client is shared. Set headers on the HttpRequestMessage.
+M:System.Threading.Tasks.Task.Run(System.Action);Needs a stated reason: who awaits it, what catches its exception, what stops it at shutdown.
+M:System.Threading.Tasks.Task.Run(System.Action,System.Threading.CancellationToken);Needs a stated reason: who awaits it, what catches its exception, what stops it at shutdown.
+M:System.Threading.Tasks.Task.Run(System.Func{System.Threading.Tasks.Task});Needs a stated reason: who awaits it, what catches its exception, what stops it at shutdown.
+M:System.Threading.Tasks.Task.Run(System.Func{System.Threading.Tasks.Task},System.Threading.CancellationToken);Needs a stated reason: who awaits it, what catches its exception, what stops it at shutdown.
+M:System.Threading.Tasks.Task.Run``1(System.Func{``0});Needs a stated reason: Jellyfin already runs us on the thread pool.
+M:System.Threading.Tasks.Task.Run``1(System.Func{``0},System.Threading.CancellationToken);Needs a stated reason: Jellyfin already runs us on the thread pool.
+M:System.Threading.Tasks.Task.Run``1(System.Func{System.Threading.Tasks.Task{``0}});Needs a stated reason: Jellyfin already runs us on the thread pool.
+M:System.Threading.Tasks.Task.Run``1(System.Func{System.Threading.Tasks.Task{``0}},System.Threading.CancellationToken);Needs a stated reason: Jellyfin already runs us on the thread pool.
+T:System.Threading.Tasks.TaskFactory;Use Task.Run (with its stated reason).
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task});Use await.
+T:System.Threading.Timer;Needs a stated reason: callbacks overlap, and an exception in one ends the server. Prefer PeriodicTimer in a BackgroundService.
+T:System.Timers.Timer;Needs a stated reason: callbacks overlap and swallow exceptions. Prefer PeriodicTimer in a BackgroundService.
+M:System.Threading.Tasks.TaskCompletionSource.#ctor;Pass TaskCreationOptions.RunContinuationsAsynchronously, or the waiter's code runs inside SetResult, under your lock.
+M:System.Threading.Tasks.TaskCompletionSource`1.#ctor;Pass TaskCreationOptions.RunContinuationsAsynchronously, or the waiter's code runs inside SetResult, under your lock.
+M:Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(Microsoft.Extensions.DependencyInjection.IServiceCollection);A second container makes a second copy of every singleton.
+F:System.Reflection.BindingFlags.NonPublic;Reaching into internals needs a stated reason, a null check that fails loudly at startup, and a test that pins the member to Jellyfin's source.
+M:System.Reflection.Assembly.LoadFrom(System.String);Needs a stated reason: a second copy of an assembly breaks type identity with Jellyfin.
+M:System.Reflection.Assembly.LoadFile(System.String);Needs a stated reason: a second copy of an assembly breaks type identity with Jellyfin.
+M:System.Reflection.Assembly.Load(System.Byte[]);Needs a stated reason: a second copy of an assembly breaks type identity with Jellyfin.
+M:Microsoft.EntityFrameworkCore.DbContext.SaveChanges;Writing Jellyfin's database directly needs a stated reason. Go through its managers.
+M:Microsoft.EntityFrameworkCore.DbContext.SaveChanges(System.Boolean);Writing Jellyfin's database directly needs a stated reason. Go through its managers.
+M:Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync(System.Threading.CancellationToken);Writing Jellyfin's database directly needs a stated reason. Go through its managers.
+M:Microsoft.EntityFrameworkCore.DbContext.SaveChangesAsync(System.Boolean,System.Threading.CancellationToken);Writing Jellyfin's database directly needs a stated reason. Go through its managers.
+M:System.Random.#ctor;Random.Shared for display; RandomNumberGenerator for anything secret. A seeded Random needs a stated reason.
+M:System.Random.#ctor(System.Int32);Random.Shared for display; RandomNumberGenerator for anything secret. A seeded Random needs a stated reason.
+T:System.Console;Use ILogger.
+P:System.Globalization.CultureInfo.CurrentCulture;The server's locale is not a setting. Use CultureInfo.InvariantCulture.
+P:System.Globalization.CultureInfo.CurrentUICulture;The server's locale is not a setting. Use CultureInfo.InvariantCulture.
+P:System.Globalization.CultureInfo.DefaultThreadCurrentCulture;Process-wide state is Jellyfin's.
+P:System.Globalization.CultureInfo.DefaultThreadCurrentUICulture;Process-wide state is Jellyfin's.
+M:System.Threading.ThreadPool.SetMinThreads(System.Int32,System.Int32);Process-wide state is Jellyfin's.
+M:System.Threading.ThreadPool.SetMaxThreads(System.Int32,System.Int32);Process-wide state is Jellyfin's.
+M:System.AppContext.SetSwitch(System.String,System.Boolean);Process-wide state is Jellyfin's.
+M:System.Environment.SetEnvironmentVariable(System.String,System.String);Process-wide state is Jellyfin's.
+M:System.Environment.Exit(System.Int32);Ends the media server.
+M:System.Environment.FailFast(System.String);Ends the media server.
+M:System.GC.Collect;Process-wide state is Jellyfin's.
+E:System.AppDomain.UnhandledException;Process-wide state is Jellyfin's.
+E:System.Threading.Tasks.TaskScheduler.UnobservedTaskException;Process-wide state is Jellyfin's.
+P:Newtonsoft.Json.JsonConvert.DefaultSettings;Process-wide: changes how every other plugin's JSON is read.

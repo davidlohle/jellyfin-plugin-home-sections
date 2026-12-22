@@ -1,0 +1,8 @@
+<Project>
+  <!-- A fork: upstream's build settings stand. standards/dotnet/check-changed-lines turns the rules on for
+       one extra build and fails only on lines this fork changed. -->
+  <PropertyGroup>
+    <StandardsFork>true</StandardsFork>
+  </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)standards/dotnet/Standards.props" />
+</Project>

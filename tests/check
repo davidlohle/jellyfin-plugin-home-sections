@@ -1,0 +1,6 @@
+#!/bin/sh
+# homelab: the rules in standards/, on the lines this fork added since it left upstream, and only those.
+# The one place that names that commit: change it when the branch moves to a new upstream release.
+FORK_POINT=288a1f6
+cd "$(dirname "$0")/.." && exec standards/dotnet/check-changed-lines --base "$FORK_POINT" -- \
+    tests/HomeScreenSections.Tests -p:JellyfinVersion="${JELLYFIN_VERSION:-12.4.0}" -p:GitBranch=main

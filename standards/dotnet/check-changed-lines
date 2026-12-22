@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Forks: fail when a rule in Standards.globalconfig fires on a line we added.
+
+Upstream's code is not ours to restyle, so a fork builds with upstream's own settings. This check builds
+once more with the standards on as warnings, and keeps only the warnings that land on lines added since
+the fork point (git diff -U0 BASE against the working tree, uncommitted and untracked files included), in
+new files and inside upstream's files alike. A build that fails, or one in which no rule fired anywhere,
+fails the check too: upstream's code always trips some, so silence means the rules weren't running. Only
+rules from the packages the standards add count for that: upstream's own build has warnings of its own.
+
+  check-changed-lines --base <upstream commit> [--repo DIR] [--log FILE] [-- <dotnet build args>]
+
+--log reads a finished build's output instead of building (paths are matched by their tail).
+"""
+import argparse, collections, os, re, subprocess, sys
+
+WARNING = re.compile(r"^(?P<file>[^(\n]+\.cs)\((?P<line>\d+),\d+\): (?:warning|error) (?P<id>[A-Za-z]+\d+): (?P<text>.*?)(?: \[[^\]]+\])?$")
+OURS = re.compile(r"(?:RS0030|(?:MA|VSTHRD|NX|IDISP)\d+)$")  # ids that exist only while the standards are on
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def added_lines(repo, base):
+    out = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
+                          "--src-prefix=a/", "--dst-prefix=b/", base, "--", "*.cs"],
+                         check=True, capture_output=True, text=True).stdout
+    added, current, before = collections.defaultdict(set), None, ""
+    for line in out.split("\n"):
+        header, before = before.startswith("--- ") and line.startswith("+++ "), line
+        if header:
+            current = None if line[4:] == "/dev/null" else line[6:].rstrip("\t")  # git ends a path with a space in it with a tab
+        elif current and (m := HUNK.match(line)):
+            start, count = int(m.group(1)), int(m.group(2) or "1")
+            added[current].update(range(start, start + count))
+    new = subprocess.run(["git", "-C", repo, "ls-files", "--others", "--exclude-standard", "-z", "--", "*.cs"],
+                         check=True, capture_output=True, text=True).stdout
+    for path in filter(None, new.split("\0")):
+        with open(os.path.join(repo, path), encoding="utf-8", errors="replace") as f:
+            added[path].update(range(1, sum(1 for _ in f) + 1))
+    return added
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--log")
+    ap.add_argument("build_args", nargs="*")
+    args = ap.parse_args()
+    repo = os.path.abspath(args.repo)
+    added = added_lines(repo, args.base)
+    if args.log:
+        text = open(args.log, encoding="utf-8", errors="replace").read()
+    else:
+        cmd = ["dotnet", "build", "--no-incremental", "-v:q", "-clp:NoSummary", "-p:StandardsCheck=true", *args.build_args]
+        done = subprocess.run(cmd, cwd=repo, capture_output=True, text=True)
+        text = done.stdout
+        if done.returncode != 0:
+            print("\n".join((done.stdout + done.stderr).splitlines()[-40:]), file=sys.stderr)
+            sys.exit(f"check-changed-lines: the build failed ({done.returncode}), so nothing was checked")
+    seen, total, running = set(), 0, False
+    for raw in text.splitlines():
+        m = WARNING.match(raw.strip())
+        if not m:
+            continue
+        total += 1
+        running = running or bool(OURS.match(m.group("id")))
+        path = m.group("file").replace("\\", "/")
+        rel = next((f for f in added if path.endswith("/" + f) or path == f), None)
+        if rel and int(m.group("line")) in added[rel]:
+            seen.add((rel, int(m.group("line")), m.group("id"), m.group("text")))
+    for rel, line, rule, msg in sorted(seen):
+        print(f"{rel}:{line}: {rule}: {msg}")
+    print(f"{len(seen)} on lines added since {args.base} ({total} warning lines in the whole build)", file=sys.stderr)
+    if crashed := sorted({raw.strip() for raw in text.splitlines() if " AD0001: " in raw}):
+        sys.exit("check-changed-lines: an analyzer crashed, so its rules didn't run:\n" + "\n".join(crashed)[:2000])
+    if not running:
+        sys.exit("check-changed-lines: no rule of the standards fired anywhere in the build: the standards weren't running")
+    return 1 if seen else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

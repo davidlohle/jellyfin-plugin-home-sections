@@ -1,0 +1,210 @@
+# The rules our C# is built with. In our own repos TreatWarningsAsErrors is on, so every rule at
+# "warning" here fails the build; "suggestion" shows in an editor only; "none" is off.
+# Why each group is here: ../guidelines.md. A rule is switched off for one line with
+#   #pragma warning disable XX0000 // the reason
+# and never in this file for one repo's convenience.
+is_global = true
+global_level = 0
+
+# ---- Async, tasks, cancellation ------------------------------------------------------------------
+# .Result/.Wait()/GetResult(): blocks a pool thread
+dotnet_diagnostic.VSTHRD002.severity = warning
+# async void: an exception ends the process
+dotnet_diagnostic.VSTHRD100.severity = warning
+# async lambda where a void delegate is expected
+dotnet_diagnostic.VSTHRD101.severity = warning
+# blocking call in an async method that has an async twin
+dotnet_diagnostic.VSTHRD103.severity = warning
+# ContinueWith/StartNew without a scheduler
+dotnet_diagnostic.VSTHRD105.severity = warning
+# using (taskReturningCall) without await
+dotnet_diagnostic.VSTHRD107.severity = warning
+# a Task dropped on the floor
+dotnet_diagnostic.VSTHRD110.severity = warning
+# null returned where a Task is expected
+dotnet_diagnostic.VSTHRD114.severity = warning
+# blocking call in an async method
+dotnet_diagnostic.CA1849.severity = warning
+# ValueTask consumed twice or blocked on
+dotnet_diagnostic.CA2012.severity = warning
+# CancellationToken not forwarded
+dotnet_diagnostic.CA2016.severity = none
+# a token in scope (RequestAborted too) not forwarded
+dotnet_diagnostic.MA0040.severity = warning
+# IAsyncEnumerable without WithCancellation
+dotnet_diagnostic.MA0079.severity = warning
+# a Task returned out of a using block un-awaited
+dotnet_diagnostic.MA0100.severity = warning
+dotnet_diagnostic.MA0129.severity = none
+# a Task dropped on the floor
+dotnet_diagnostic.MA0134.severity = none
+# async lambda where a void delegate is expected
+dotnet_diagnostic.MA0147.severity = none
+# async void
+dotnet_diagnostic.MA0155.severity = none
+# null returned where a Task is expected
+dotnet_diagnostic.MA0022.severity = none
+# call not awaited in an async method
+dotnet_diagnostic.CS4014.severity = warning
+# Written for Visual Studio's main thread, or about ConfigureAwait, which does nothing in Jellyfin's host:
+dotnet_diagnostic.VSTHRD001.severity = none
+dotnet_diagnostic.VSTHRD003.severity = none
+dotnet_diagnostic.VSTHRD004.severity = none
+dotnet_diagnostic.VSTHRD010.severity = none
+dotnet_diagnostic.VSTHRD011.severity = none
+dotnet_diagnostic.VSTHRD012.severity = none
+dotnet_diagnostic.VSTHRD108.severity = none
+dotnet_diagnostic.VSTHRD109.severity = none
+dotnet_diagnostic.VSTHRD111.severity = none
+dotnet_diagnostic.VSTHRD115.severity = none
+# "Async" suffix: Jellyfin's controllers don't use it
+dotnet_diagnostic.VSTHRD200.severity = none
+dotnet_diagnostic.CA2007.severity = none
+dotnet_diagnostic.MA0004.severity = none
+# demands a token where none exists
+dotnet_diagnostic.MA0032.severity = none
+dotnet_diagnostic.MA0045.severity = none
+
+# ---- Locks ---------------------------------------------------------------------------------------
+# lock on System.Threading.Lock, not object
+dotnet_diagnostic.MA0158.severity = warning
+# lock (this) / on a public object
+dotnet_diagnostic.MA0064.severity = warning
+# lock on a string or Type
+dotnet_diagnostic.CA2002.severity = warning
+
+# ---- Disposal ------------------------------------------------------------------------------------
+# owns a disposable field, isn't disposable
+dotnet_diagnostic.CA1001.severity = warning
+# disposable field never disposed
+dotnet_diagnostic.CA2213.severity = warning
+dotnet_diagnostic.CA2215.severity = warning
+# created and not disposed
+dotnet_diagnostic.IDISP001.severity = warning
+# field reassigned without disposing the old value
+dotnet_diagnostic.IDISP003.severity = warning
+# created and ignored
+dotnet_diagnostic.IDISP004.severity = warning
+# owns a disposable, isn't disposable
+dotnet_diagnostic.IDISP006.severity = warning
+# Task returned out of a using block
+dotnet_diagnostic.IDISP013.severity = warning
+# used after dispose
+dotnet_diagnostic.IDISP016.severity = warning
+dotnet_diagnostic.IDISP017.severity = warning
+dotnet_diagnostic.IDISP023.severity = warning
+# return type should say "disposable": wrong for DI factories
+dotnet_diagnostic.IDISP005.severity = suggestion
+# "don't dispose injected": wrong when ownership was handed over
+dotnet_diagnostic.IDISP007.severity = suggestion
+dotnet_diagnostic.IDISP008.severity = suggestion
+# too many false positives to gate on (Jellyfin: the same)
+dotnet_diagnostic.CA2000.severity = suggestion
+dotnet_diagnostic.CA2025.severity = suggestion
+
+# ---- Culture, strings, dates ---------------------------------------------------------------------
+dotnet_diagnostic.CA1304.severity = warning
+dotnet_diagnostic.CA1305.severity = warning
+dotnet_diagnostic.CA1307.severity = warning
+dotnet_diagnostic.CA1309.severity = warning
+dotnet_diagnostic.CA1310.severity = warning
+dotnet_diagnostic.CA1311.severity = warning
+dotnet_diagnostic.CA1862.severity = warning
+# Dictionary/HashSet/Distinct over strings with no comparer
+dotnet_diagnostic.MA0002.severity = warning
+dotnet_diagnostic.MA0074.severity = warning
+# $"{date}" / $"{number}" in the server's locale
+dotnet_diagnostic.MA0076.severity = warning
+# DateTime silently converted to DateTimeOffset
+dotnet_diagnostic.MA0132.severity = warning
+# a TimeProvider in scope not forwarded
+dotnet_diagnostic.MA0166.severity = warning
+# CA1307/CA1310 say the same
+dotnet_diagnostic.MA0001.severity = none
+# == on strings is ordinal: fine
+dotnet_diagnostic.MA0006.severity = none
+# CA1305 says the same
+dotnet_diagnostic.MA0011.severity = none
+dotnet_diagnostic.CA1308.severity = none
+
+# ---- Exceptions and logging ----------------------------------------------------------------------
+# throw ex;
+dotnet_diagnostic.CA2200.severity = warning
+# throw new Exception(...)
+dotnet_diagnostic.CA2201.severity = warning
+# caught exception not passed as inner
+dotnet_diagnostic.MA0054.severity = warning
+dotnet_diagnostic.MA0072.severity = warning
+# interpolated log message
+dotnet_diagnostic.CA2254.severity = warning
+# placeholders and arguments don't match
+dotnet_diagnostic.CA2017.severity = warning
+dotnet_diagnostic.CA1727.severity = warning
+# catch (Exception): only at the boundaries guidelines.md names, each with its reason in the pragma
+dotnet_diagnostic.CA1031.severity = warning
+# LoggerMessage delegates: a throughput rule
+dotnet_diagnostic.CA1848.severity = none
+dotnet_diagnostic.CA1873.severity = suggestion
+
+# ---- Nullability ---------------------------------------------------------------------------------
+# the ! operator: each use needs a "// ! reason" comment on the line above (Nullable.Extended.Analyzer)
+dotnet_diagnostic.NX0001.severity = warning
+dotnet_diagnostic.NX0002.severity = warning
+dotnet_diagnostic.NX0003.severity = warning
+# NX0003 says the same
+dotnet_diagnostic.MA0191.severity = none
+
+# ---- LINQ, collections, regex, serialization -----------------------------------------------------
+# a lazy sequence enumerated twice
+dotnet_diagnostic.CA1851.severity = warning
+# JsonSerializerOptions built per call
+dotnet_diagnostic.CA1869.severity = warning
+# Regex without a timeout or NonBacktracking
+dotnet_diagnostic.MA0009.severity = warning
+# Newtonsoft TypeNameHandling
+dotnet_diagnostic.CA2326.severity = warning
+dotnet_diagnostic.CA2327.severity = warning
+dotnet_diagnostic.CA2328.severity = warning
+dotnet_diagnostic.CA2329.severity = warning
+dotnet_diagnostic.CA2330.severity = warning
+
+# ---- Design --------------------------------------------------------------------------------------
+# internal type not sealed
+dotnet_diagnostic.CA1852.severity = warning
+# class or record not sealed
+dotnet_diagnostic.MA0053.severity = warning
+MA0053.public_class_should_be_sealed = true
+MA0053.exceptions_should_be_sealed = true
+# public field
+dotnet_diagnostic.CA1051.severity = warning
+# public static mutable field
+dotnet_diagnostic.CA2211.severity = warning
+dotnet_diagnostic.MA0069.severity = warning
+# BannedSymbols.txt
+dotnet_diagnostic.RS0030.severity = warning
+# unused using
+dotnet_diagnostic.IDE0005.severity = warning
+# unused private member
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+# a suppression that suppresses nothing
+dotnet_diagnostic.IDE0079.severity = warning
+# Noise for a plugin (its public surface is called by Jellyfin, not by strangers):
+dotnet_diagnostic.CA1000.severity = none
+dotnet_diagnostic.CA1002.severity = none
+dotnet_diagnostic.CA1062.severity = none
+dotnet_diagnostic.CA1515.severity = none
+# a type named Plugin in Jellyfin.Plugin.*
+dotnet_diagnostic.CA1724.severity = none
+# classes only the container constructs
+dotnet_diagnostic.CA1812.severity = none
+# XmlSerializer needs settable collections
+dotnet_diagnostic.CA2227.severity = none
+# Random is banned by constructor instead
+dotnet_diagnostic.CA5394.severity = none
+dotnet_diagnostic.MA0003.severity = none
+dotnet_diagnostic.MA0007.severity = none
+dotnet_diagnostic.MA0016.severity = none
+dotnet_diagnostic.MA0026.severity = none
+dotnet_diagnostic.MA0048.severity = none
+dotnet_diagnostic.MA0051.severity = none

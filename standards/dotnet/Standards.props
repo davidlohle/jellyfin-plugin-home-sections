@@ -1,0 +1,37 @@
+<Project>
+  <!--
+    Shared build settings for our C# projects. Imported from each repo's Directory.Build.props:
+      <Import Project="$(MSBuildThisFileDirectory)standards/dotnet/Standards.props" />
+    and Standards.targets from Directory.Build.targets. A fork sets <StandardsFork>true</StandardsFork>
+    before the import: upstream's settings then stand, and the rules run only in the changed-lines
+    check (check-changed-lines), which builds with -p:StandardsCheck=true.
+  -->
+  <PropertyGroup>
+    <StandardsFork Condition="'$(StandardsFork)' == ''">false</StandardsFork>
+    <StandardsActive Condition="'$(StandardsFork)' != 'true' Or '$(StandardsCheck)' == 'true'">true</StandardsActive>
+  </PropertyGroup>
+
+  <!-- Ours: a warning is an error. -->
+  <PropertyGroup Condition="'$(StandardsFork)' != 'true'">
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- A new advisory on a dependency must not break an unrelated build; it still prints. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Needed for IDE0005 (unused usings) to run in a build; public members then need XML docs (CS1591). -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- A fork's check: the unused-using rule (IDE0005) runs only in a build that writes the documentation file. -->
+  <PropertyGroup Condition="'$(StandardsFork)' == 'true' And '$(StandardsCheck)' == 'true'">
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(StandardsActive)' == 'true'">
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,28 @@
+<Project>
+  <!-- Imported from each repo's Directory.Build.targets, after the project file, so IsTestProject is known. -->
+  <PropertyGroup Condition="'$(StandardsFork)' == 'true' And '$(StandardsCheck)' == 'true'">
+    <!-- The fork check reads warnings and filters them to our lines: nothing here may fail upstream's code. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <CodeAnalysisRuleSet></CodeAnalysisRuleSet>
+    <!-- Upstream decides whether its public members carry XML docs. -->
+    <NoWarn>CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(StandardsActive)' == 'true'">
+    <PackageReference Include="Microsoft.VisualStudio.Threading.Analyzers" Version="18.13.4" PrivateAssets="all" />
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.359" PrivateAssets="all" />
+    <PackageReference Include="IDisposableAnalyzers" Version="4.0.8" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
+    <PackageReference Include="Nullable.Extended.Analyzer" Version="1.19.0" PrivateAssets="all" />
+    <!-- EditorConfigFiles, not GlobalAnalyzerConfigFiles: the SDK folds the latter in before this file is read. -->
+    <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Standards.globalconfig" />
+  </ItemGroup>
+
+  <!-- Plugin code only: tests may sleep, block and construct what they like. -->
+  <ItemGroup Condition="'$(StandardsActive)' == 'true' And '$(IsTestProject)' != 'true'">
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(StandardsActive)' == 'true' And '$(IsTestProject)' == 'true'">
+    <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Standards.Tests.globalconfig" />
+  </ItemGroup>
+</Project>
