@@ -83,9 +83,22 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             DateTime today = DateTime.UtcNow.Date;
             List<(string Library, Theme Theme)> shown = new List<(string, Theme)>();
             HashSet<string> taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // A library the viewer may not open has no shelves for them, not even their names.
+            User? user = userId.HasValue ? m_userManager.GetUserById(userId.Value) : null;
+            Dictionary<string, bool> open = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            bool IsOpen(string lib)
+            {
+                if (!open.TryGetValue(lib, out bool isOpen))
+                {
+                    open[lib] = isOpen = user != null && m_libraryManager.OpenLibrary(user, lib) != null;
+                }
+
+                return isOpen;
+            }
+
             void Add(string lib, Theme theme)
             {
-                if (taken.Add(lib + "/" + theme.Id))
+                if (IsOpen(lib) && taken.Add(lib + "/" + theme.Id))
                 {
                     shown.Add((lib, theme));
                 }
@@ -144,15 +157,15 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             (string? library, string id) = SplitRef(payload.AdditionalData ?? string.Empty);
             library ??= PageContext.Library;
             Theme? theme = library == null ? null : LoadCatalogue(library)?.Themes.FirstOrDefault(t => t.Id == id);
-            // The theme's own library (a pinned theme may come from another page's), by name; the viewer must see it.
-            string? folderId = library == null ? null : m_libraryManager.GetVirtualFolders()
-                .FirstOrDefault(f => string.Equals(f.Name, library, StringComparison.OrdinalIgnoreCase))?.ItemId;
-            if (user == null || theme == null || !Guid.TryParse(folderId, out Guid libraryId))
+            // The theme's own library (a pinned theme may come from another page's), by name. The caller chose the name,
+            // and the queries below name the library and the films, which Jellyfin doesn't check against the viewer's
+            // libraries: this lookup is the check.
+            if (user == null || library == null || theme == null || m_libraryManager.OpenLibrary(user, library) is not { } folder)
             {
                 return new QueryResult<BaseItemDto>();
             }
 
-            Dictionary<string, Guid> byTmdb = LibraryMap(user, libraryId);
+            Dictionary<string, Guid> byTmdb = LibraryMap(user, folder.Id);
             Guid[] ids = theme.Films
                 .Select(f => byTmdb.TryGetValue(f.Tmdb, out Guid id) ? id : Guid.Empty)
                 .Where(id => id != Guid.Empty)
@@ -198,7 +211,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
         }
 
         // The library's films and shows this viewer may see, by TMDb id; rebuilt every 15 minutes, so new additions
-        // join their themes within that. Queried as the other rows do: the viewer, the library's folder as parent.
+        // join their themes within that. The library must be one the viewer may open: this doesn't check.
         private Dictionary<string, Guid> LibraryMap(User user, Guid libraryId)
         {
             if (s_libraryMaps.TryGetValue((user.Id, libraryId), out var cached) && DateTime.UtcNow - cached.Built < TimeSpan.FromMinutes(15))

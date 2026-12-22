@@ -268,11 +268,18 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
             }
         }
 
-        // homelab: the libraries that have a page, as { Id, Name, CollectionType }.
+        // homelab: the libraries that have a page and that the caller may open, as { Id, Name, CollectionType }. None for
+        // an API key, which has no viewer to check: the pages' endpoints refuse one too.
         private object[] LibrariesWithPages(PluginConfiguration cfg)
         {
+            User? user = UserAuthorizationHelper.TryGetUserId(User, m_userManager, null, out Guid userId) ? m_userManager.GetUserById(userId) : null;
+            if (user == null)
+            {
+                return Array.Empty<object>();
+            }
+
             return m_libraryManager.GetVirtualFolders()
-                .Where(f => PageContext.FindPage(cfg, f.Name) != null && Guid.TryParse(f.ItemId, out _))
+                .Where(f => PageContext.FindPage(cfg, f.Name) != null && Guid.TryParse(f.ItemId, out Guid id) && m_libraryManager.OpenLibrary(user, id) != null)
                 .Select(f => (object)new
                 {
                     Id = Guid.Parse(f.ItemId).ToString("N"),
@@ -282,8 +289,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
                 .ToArray();
         }
 
-        // homelab: a library's page by the library's id; null for home. False when the id names no library with a page.
-        private bool TryResolvePage(Guid? library, out string? page)
+        // homelab: a library's page by the library's id; null for home. False when the id names no library with a page
+        // that this viewer may open.
+        private bool TryResolvePage(Guid userId, Guid? library, out string? page)
         {
             page = null;
             if (library == null || library == Guid.Empty)
@@ -291,7 +299,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
                 return true;
             }
 
-            string? name = m_libraryManager.GetItemById(library.Value)?.Name;
+            User? user = m_userManager.GetUserById(userId);
+            string? name = user == null ? null : m_libraryManager.OpenLibrary(user, library.Value)?.Name;
             page = PageContext.FindPage(HomeScreenSectionsPlugin.Instance?.Configuration, name)?.Library;
             return page != null;
         }
@@ -313,7 +322,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
                 return Forbid();
             }
 
-            if (!TryResolvePage(library, out string? libraryPage))
+            if (!TryResolvePage(authenticatedUserId, library, out string? libraryPage))
             {
                 return NotFound();
             }
@@ -343,7 +352,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
                 return Forbid();
             }
 
-            if (!TryResolvePage(library, out string? libraryPage))
+            if (!TryResolvePage(authenticatedUserId, library, out string? libraryPage))
             {
                 return NotFound();
             }
