@@ -6,7 +6,9 @@ using Newtonsoft.Json.Linq;
 
 namespace Jellyfin.Plugin.HomeScreenSections.Services
 {
-    public class DailyTranslationCacheService : IScheduledTask
+    // homelab: abstract, so that Jellyfin, which runs the concrete tasks it finds, never runs this one: the wording is what
+    // the build carries (_Localization), not what a branch on GitHub says that day.
+    public abstract class DailyTranslationCacheService : IScheduledTask
     {
         public string Name => "HSS Daily Translation Cache";
         public string Key => "Jellyfin.Plugin.HomeScreenSections.DailyTranslationCache";

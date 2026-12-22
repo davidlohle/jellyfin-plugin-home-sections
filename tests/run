@@ -2,8 +2,8 @@
 # homelab: builds the plugin for the Jellyfin version this fork ships for, and runs the fork's tests against it.
 #   tests/run [dotnet test arguments]      JELLYFIN_VERSION=<version> for another version
 # The two properties have to come from the command line: the restore of a referenced project sees nothing else, and
-# without a branch name upstream's project file doesn't evaluate in a git worktree.
-# HSS_THEMES_DIR and HSS_SETTINGS_FILE name a deployment's theme catalogues and settings file, to test the parsers
-# against them; those tests are skipped without them.
+# without a branch name, which nothing uses, upstream's project file doesn't evaluate in a git worktree.
+# HSS_THEMES_DIR, HSS_SETTINGS_FILE and HSS_WEB_DIR name a deployment's theme catalogues, settings file and built web
+# client, to test against them; those tests are skipped without them.
 exec dotnet test "$(dirname "$0")/HomeScreenSections.Tests" \
     -p:JellyfinVersion="${JELLYFIN_VERSION:-12.4.0}" -p:GitBranch=main "$@"
