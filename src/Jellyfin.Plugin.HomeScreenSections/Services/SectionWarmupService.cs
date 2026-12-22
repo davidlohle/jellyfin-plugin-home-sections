@@ -40,7 +40,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             try
             {
                 await Task.Delay(s_delay, m_time, stoppingToken);
-                Warm(stoppingToken);
+                await Warm(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -54,7 +54,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             }
         }
 
-        private void Warm(CancellationToken stop)
+        private async Task Warm(CancellationToken stop)
         {
             if (HomeScreenSectionsPlugin.Instance?.Configuration is not { Enabled: true } config)
             {
@@ -79,12 +79,12 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             int rows = 0;
             foreach (User user in users)
             {
-                rows += WarmPage(user, null, null, stop);
+                rows += await WarmPage(user, null, null, stop);
                 foreach ((string page, Guid libraryId) in pages)
                 {
                     if (m_libraryManager.OpenLibrary(user, libraryId) != null)
                     {
-                        rows += WarmPage(user, page, libraryId, stop);
+                        rows += await WarmPage(user, page, libraryId, stop);
                     }
                 }
             }
@@ -94,12 +94,12 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         }
 
         // Home, or a library's page: its layout, then each row on it.
-        private int WarmPage(User user, string? page, Guid? libraryId, CancellationToken stop)
+        private async Task<int> WarmPage(User user, string? page, Guid? libraryId, CancellationToken stop)
         {
             stop.ThrowIfCancellationRequested();
             using IDisposable scope = PageContext.Enter(page);
             int rows = 0;
-            foreach (HomeScreenSectionInfo section in m_sections.MonitorLiveUpdatedSectionsForUser(user.Id, null, 1) ?? new List<HomeScreenSectionInfo>())
+            foreach (HomeScreenSectionInfo section in await m_sections.MonitorLiveUpdatedSectionsForUser(user.Id, null, 1, cancellationToken: stop) ?? new List<HomeScreenSectionInfo>())
             {
                 stop.ThrowIfCancellationRequested();
                 if (string.IsNullOrEmpty(section.Section))

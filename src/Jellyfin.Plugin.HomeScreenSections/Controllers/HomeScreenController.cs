@@ -309,13 +309,14 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [Authorize]
-        public ActionResult<QueryResult<HomeScreenSectionInfo>> GetHomeScreenSections(
+        public async Task<ActionResult<QueryResult<HomeScreenSectionInfo>>> GetHomeScreenSections(
             [FromQuery] Guid? userId,
             [FromQuery] string? language,
             [FromQuery] int? page = null,
             [FromQuery] int? numResultsPerPage = null,
             [FromQuery] Guid? pageHash = null,
-            [FromQuery] Guid? library = null)
+            [FromQuery] Guid? library = null,
+            CancellationToken cancellationToken = default)
         {
             if (!UserAuthorizationHelper.TryGetUserId(User, m_userManager, userId, out Guid authenticatedUserId))
             {
@@ -329,8 +330,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
 
             using IDisposable pageScope = PageContext.Enter(libraryPage);
 
-            List<HomeScreenSectionInfo> sections = m_homeScreenSectionService.MonitorLiveUpdatedSectionsForUser(authenticatedUserId, language,
-                page ?? 1, numResultsPerPage, pageHash) ?? new List<HomeScreenSectionInfo>();
+            List<HomeScreenSectionInfo> sections = await m_homeScreenSectionService.MonitorLiveUpdatedSectionsForUser(authenticatedUserId, language,
+                page ?? 1, numResultsPerPage, pageHash, cancellationToken) ?? new List<HomeScreenSectionInfo>();
 
             return new QueryResult<HomeScreenSectionInfo>(
                 0,

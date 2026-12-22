@@ -19,11 +19,14 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         private readonly ILogger<HomeScreenSectionsPlugin> m_logger;
         private readonly ITranslationManager m_translationManager;
         private readonly UserSectionsDataCache m_dataCache;
+        private readonly TimeProvider m_time;
+        private readonly Lock m_pages = new Lock(); // homelab: held while a page is found, added or forgotten in m_dataCache's maps, which belong together
     
-        public HomeScreenSectionService(IHomeScreenManager homeScreenManager,
+        public HomeScreenSectionService(TimeProvider time, IHomeScreenManager homeScreenManager,
             ILogger<HomeScreenSectionsPlugin> logger, ITranslationManager translationManager,
             UserSectionsDataCache dataCache, IServerConfigurationManager _configurationManager)
         {
+            m_time = time;
             m_homeScreenManager = homeScreenManager;
             m_logger = logger;
             m_translationManager = translationManager;
@@ -41,8 +44,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             // Make sure that it's flagged as being used, even if we don't return anything here the page is still active
             // as we've received a request for it.
             userSectionsData.LastAccessed = DateTime.UtcNow;
-            m_dataCache.PageHashExpiry.TryUpdate(pageHash, DateTime.UtcNow.AddHours(1), m_dataCache.PageHashExpiry[pageHash]); // TODO: In a future update we should make this configurable.
+            if (m_dataCache.PageHashExpiry.TryGetValue(pageHash, out DateTime expiry)) // homelab: it may have been forgotten since
+                m_dataCache.PageHashExpiry.TryUpdate(pageHash, DateTime.UtcNow.AddHours(1), expiry); // TODO: In a future update we should make this configurable.
             
+            bool isBuilt = userSectionsData.SectionsInProgress.IsEmpty; // homelab: asked before looking at what there is, or a row that finishes in between is neither in progress nor here
             // Check if the userSectionsData has the data we're after
             int[] orderedKeys = userSectionsData.OrderedSections.Keys.OrderBy(x => x).ToArray();
 
@@ -80,7 +85,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 .ToList();
             ResolveAutoViewModes(laidOut);
             List<HomeScreenSectionInfo> slice = laidOut.Skip((page - 1) * pageSize).Take(pageSize).ToList();
-            if ((isComplete && !userSectionsData.SectionsInProgress.Any()) || slice.Count == pageSize)
+            if ((isComplete && isBuilt) || slice.Count == pageSize)
             {
                 return slice;
             }
@@ -99,62 +104,49 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             return pageHash;
         }
 
-        public List<HomeScreenSectionInfo>? MonitorLiveUpdatedSectionsForUser(Guid userId, string? language, int page, int? pageSize = null, Guid? pageHash = null)
+        public async Task<List<HomeScreenSectionInfo>?> MonitorLiveUpdatedSectionsForUser(Guid userId, string? language, int page, int? pageSize = null, Guid? pageHash = null, CancellationToken cancellationToken = default)
         {
             // Kick off the task to remove the expired "temp" user caches to avoid a memory leak.
             Task.Run(() => ClearExpiredUserCaches(userId));
 
-            // If the sections have been requested with a page hash that wasn't generated for this user, generate a new one.
-            if (pageHash.HasValue && !DoesPageBelongToUser(pageHash.Value, userId))
+            // homelab: one request builds a page and the rest wait for it, for a limited time (Data/PageBuild.cs).
+            bool isBuilder;
+            bool isPartWanted;
+            UserSectionsData cache;
+            lock (m_pages)
             {
-                pageHash = GeneratePageHash(userId);
-            }
-            
-            if (pageHash == null)
-            {
-                pageHash = GetActiveTempPageCacheForUser(userId);
-
-                if (pageHash == null)
+                // If the sections have been requested with a page hash that wasn't generated for this user, generate a new one.
+                if (pageHash.HasValue && !DoesPageBelongToUser(pageHash.Value, userId))
                 {
                     pageHash = GeneratePageHash(userId);
-                    
-                    CacheSectionsForUser(userId, pageHash.Value);
-
-                    int totalSectionCount = m_dataCache.Cache[pageHash.Value].OrderedSections.SelectMany(x => x.Value).Count();
-                    return GetCachedSectionsForUser(userId, language, 1, totalSectionCount, pageHash.Value);
                 }
-            }
-            
-            if (!m_dataCache.Cache.ContainsKey(pageHash.Value))
-            {
-                Thread cacheThread = new Thread(() => CacheSectionsForUser(userId, pageHash.Value));
-                cacheThread.Start();
+
+                isPartWanted = pageHash != null;
+                pageHash ??= GetActiveTempPageCacheForUser(userId) ?? GeneratePageHash(userId);
+                cache = m_dataCache.Cache.GetOrAdd(pageHash.Value, _ => new UserSectionsData { UserId = userId, MaxOrderIndex = 0 });
+                isBuilder = cache.Build.TryBegin();
             }
 
-            SpinWait spinWait = new SpinWait();
-            while (!m_dataCache.Cache.ContainsKey(pageHash.Value))
+            Guid hash = pageHash.Value;
+            if (isBuilder && isPartWanted)
             {
-                spinWait.SpinOnce();
+#pragma warning disable RS0030 // the first rows of a page asked for in parts are returned while the rest are built. BuildPage catches everything and tells the requests waiting for it; there is one per page hash, and it ends with the page
+                _ = Task.Run(() => BuildPage(userId, hash, cache), CancellationToken.None);
+#pragma warning restore RS0030
             }
-            spinWait.Reset();
+            else if (isBuilder && BuildPage(userId, hash, cache))
+            {
+                int totalSectionCount = cache.OrderedSections.SelectMany(x => x.Value).Count();
+                return GetCachedSectionsForUser(userId, language, 1, totalSectionCount, hash);
+            }
 
-            // Wait until the cache has been set up. Checking SectionsInProgress/OrderedSections here instead would spin
-            // forever when no sections are enabled, as both stay empty.
-            while (!m_dataCache.Cache[pageHash.Value].IsInitialised)
-            {
-                spinWait.SpinOnce();
-            }
-            
+            // No page size means all of it, not what there is by now.
+            await cache.Build.WaitUntil(() => cache.IsInitialised && (pageSize != null || cache.SectionsInProgress.IsEmpty), m_time, cancellationToken);
+
             // We always wait from the start, if we hit a page that's already cached then we'll just return immediately.
             // If its still in progress then we'll wait for it to finish.
-            UserSectionsData cache = m_dataCache.Cache[pageHash.Value];
-            int lowestSectionIndex = Math.Min(
-                m_dataCache.Cache[pageHash.Value].OrderedSections.Any() 
-                    ? m_dataCache.Cache[pageHash.Value].OrderedSections.Min(x => x.Key) 
-                    : int.MaxValue,
-                m_dataCache.Cache[pageHash.Value].SectionsInProgress.Any() 
-                    ? m_dataCache.Cache[pageHash.Value].SectionsInProgress.Min(x => x.Key) 
-                    : int.MaxValue);
+            // homelab: in this order, as a finished row moves from the first to the second.
+            int lowestSectionIndex = cache.SectionsInProgress.Keys.Concat(cache.OrderedSections.Keys).DefaultIfEmpty(int.MaxValue).Min();
 
             for (int i = lowestSectionIndex; i <= cache.MaxOrderIndex; i++)
             {
@@ -163,12 +155,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                     continue;
                 }
                 
-                while (cache.SectionsInProgress.ContainsKey(i))
-                {
-                    spinWait.SpinOnce();
-                }
+                int index = i;
+                await cache.Build.WaitUntil(() => !cache.SectionsInProgress.ContainsKey(index), m_time, cancellationToken);
                 
-                List<HomeScreenSectionInfo>? sections = GetCachedSectionsForUser(userId, language, page, pageSize ?? cache.OrderedSections.SelectMany(x => x.Value).Count(), pageHash.Value);
+                List<HomeScreenSectionInfo>? sections = GetCachedSectionsForUser(userId, language, page, pageSize ?? cache.OrderedSections.SelectMany(x => x.Value).Count(), hash);
                 if (sections != null)
                 {
                     return sections;
@@ -178,13 +168,41 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             return null;
         }
     
-        public void CacheSectionsForUser(Guid userId, Guid? pageHash = null)
+        // homelab: builds a page for the request that began it; false when that failed, which its waiters are told. A page that
+        // can't be built is forgotten, so the next visit tries again.
+        private bool BuildPage(Guid userId, Guid pageHash, UserSectionsData page)
         {
-            if (m_dataCache.Cache.ContainsKey(pageHash ?? Guid.Empty))
+            try
             {
-                return;
+                CacheSectionsForUser(userId, page);
+                page.Build.Step();
+                return true;
             }
-            
+#pragma warning disable CA1031 // whatever it is, the requests waiting for the page have to hear of it: each fails with it, and the web client shows Jellyfin's own home
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                m_logger.LogError(e, "Home Screen Sections: building a page for user {UserId} failed", userId);
+                ForgetPage(pageHash);
+                page.Build.Fail(e);
+                return false;
+            }
+        }
+
+        private void ForgetPage(Guid pageHash)
+        {
+            lock (m_pages)
+            {
+                m_dataCache.PageHashOwnerIds.TryRemove(pageHash, out _);
+                m_dataCache.PageHashLibraries.TryRemove(pageHash, out _);
+                m_dataCache.PageHashExpiry.TryRemove(pageHash, out _);
+                m_dataCache.Cache.TryRemove(pageHash, out _);
+            }
+        }
+
+        // homelab: into the page its requests are waiting for.
+        private void CacheSectionsForUser(Guid userId, UserSectionsData userSectionsData)
+        {
             // Home: the sections the viewer (or the admin, where it's locked) enabled. A library's page: its own
             // list's enabled sections; viewers don't choose those.
             SectionSettings[] pageSettings = PageContext.Settings(HomeScreenSectionsPlugin.Instance.Configuration);
@@ -196,7 +214,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             }
             else
             {
-                HashSet<string> enabled = pageSettings.Where(x => x.Enabled).Select(x => x.SectionId).ToHashSet();
+                HashSet<string> enabled = pageSettings.Where(x => x.Enabled).Select(x => x.SectionId).ToHashSet(StringComparer.Ordinal);
                 sectionTypes = m_homeScreenManager.GetSectionTypes().Where(x => enabled.Contains(x.Section ?? string.Empty)).ToList();
             }
 
@@ -206,16 +224,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 .GroupBy(x => x.OrderIndex)
                 .ToArray();
 
-            UserSectionsData? userSectionsData = null;
-            if (pageHash != null)
+            // homelab: here and below, upstream's blocks for a page with a hash: there always is one.
             {
-                userSectionsData = new UserSectionsData()
-                {
-                    UserId = userId,
-                    MaxOrderIndex = groupedOrderedSections.Select(g => g.Key).DefaultIfEmpty(0).Max()
-                };
-                
-                m_dataCache.Cache.TryAdd(pageHash.Value, userSectionsData);
+                userSectionsData.MaxOrderIndex = groupedOrderedSections.Select(g => g.Key).DefaultIfEmpty(0).Max();
 
                 foreach (int orderIndex in groupedOrderedSections.Select(x => x.Key).OrderBy(x => x))
                 {
@@ -267,7 +278,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                         if (sectionType.Limit > 1)
                         {
                             Random rnd = new Random();
-                            instanceCount = rnd.Next(sectionSettings.LowerLimit, sectionSettings.UpperLimit);
+                            instanceCount = rnd.Next(sectionSettings.LowerLimit, Math.Max(sectionSettings.LowerLimit, sectionSettings.UpperLimit)); // homelab: a Max below the Min counts as the Min
                         }
 
                         try
@@ -295,10 +306,10 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                     sectionList.Shuffle();
                 }
 
-                if (userSectionsData != null)
                 {
                     userSectionsData.OrderedSections.TryAdd(orderedSections.Key, sectionList);
                     userSectionsData.SectionsInProgress.Remove(orderedSections.Key, out _);
+                    userSectionsData.Build.Step();
                 }
             });
         }

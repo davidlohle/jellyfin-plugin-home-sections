@@ -43,18 +43,18 @@ public sealed class LibraryAccessTests
     }
 
     [Fact]
-    public void A_denied_librarys_page_is_not_found()
+    public async Task A_denied_librarys_page_is_not_found()
     {
-        Assert.IsType<NotFoundResult>(_controller.GetHomeScreenSections(_server.Alice.Id, null, library: _denied).Result);
+        Assert.IsType<NotFoundResult>((await _controller.GetHomeScreenSections(_server.Alice.Id, null, library: _denied)).Result);
         Assert.IsType<NotFoundResult>(_controller.GetSectionContent("Theme", _server.Alice.Id, "Films/x", null, _denied).Result);
     }
 
     [Fact]
-    public void A_film_named_like_a_library_is_not_its_page()
+    public async Task A_film_named_like_a_library_is_not_its_page()
     {
         Guid film = _server.Add(new Movie { Id = Guid.NewGuid(), Name = "Kids" }, open: true);
 
-        Assert.IsType<NotFoundResult>(_controller.GetHomeScreenSections(_server.Alice.Id, null, library: film).Result);
+        Assert.IsType<NotFoundResult>((await _controller.GetHomeScreenSections(_server.Alice.Id, null, library: film)).Result);
     }
 
     [Fact]

@@ -33,6 +33,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Data
         // This list represents a collection of index numbers that are currently being processed
         public ConcurrentDictionary<int, bool> SectionsInProgress { get; set; } = new ConcurrentDictionary<int, bool>();
 
+        // homelab: who builds the page and who waits for it.
+        internal PageBuild Build { get; } = new PageBuild();
+
         private int m_isInitialised;
 
         // Set once SectionsInProgress and OrderIndicesWithoutSections have been populated. Lets readers tell

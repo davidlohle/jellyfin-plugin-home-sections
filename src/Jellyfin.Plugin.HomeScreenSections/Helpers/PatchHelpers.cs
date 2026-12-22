@@ -72,7 +72,9 @@ public class PatchHelpers
             Guid userId = string.IsNullOrEmpty(userIdString) ? Guid.Empty : Guid.Parse(userIdString);
             
             HomeScreenSectionService hssService = HomeScreenSectionsPlugin.Instance.ServiceProvider.GetRequiredService<HomeScreenSectionService>();
-            List<HomeScreenSectionInfo> sections = hssService.MonitorLiveUpdatedSectionsForUser(userId, "en", 1) ?? new List<HomeScreenSectionInfo>();
+#pragma warning disable VSTHRD002 // homelab: never runs (the patch that would call it is commented out above), and a Harmony postfix can't await
+            List<HomeScreenSectionInfo> sections = hssService.MonitorLiveUpdatedSectionsForUser(userId, "en", 1, cancellationToken: controller.HttpContext.RequestAborted).GetAwaiter().GetResult() ?? new List<HomeScreenSectionInfo>();
+#pragma warning restore VSTHRD002
 
             JArray? sectionsArr = parsedOutput.Value<JObject>("settings")?.Value<JObject>("home")?.Value<JObject>("value")?.Value<JArray>("sections");
 
