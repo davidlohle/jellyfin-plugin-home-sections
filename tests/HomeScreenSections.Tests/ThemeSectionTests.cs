@@ -4,7 +4,10 @@ using Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -149,10 +152,63 @@ public sealed class ThemeSectionTests
         Assert.NotEqual(monday[1..], Shelves());
     }
 
+    [Fact]
+    public void A_shelf_is_one_query_for_its_films_put_in_the_catalogues_order()
+    {
+        Guid films = _server.AddLibrary("Films", open: true);
+        List<InternalItemsQuery> queries = [];
+        // Out of order, one film twice, and one the catalogue has that the library doesn't.
+        BaseItem[] held = [.. new[] { 8, 3, 5, 2, 3, 6, 1 }.Select(id => WithTmdb(id))];
+        _server.Libraries.On("GetItemList", args =>
+        {
+            queries.Add((InternalItemsQuery)args[0]!);
+            return held;
+        });
+
+        Guid[] row = Shelf("Films/pinned");
+
+        Assert.Equal([held[6].Id, held[3].Id, held[1].Id, held[2].Id, held[5].Id, held[0].Id], row);
+        InternalItemsQuery query = Assert.Single(queries);
+        Assert.Same(_server.Alice, query.User);
+        Assert.Equal(films, query.ParentId);
+        Assert.True(query.Recursive);
+        Assert.Equal(["1", "2", "3", "4", "5", "6", "7", "8"], query.HasAnyProviderIds!["Tmdb"]);
+        Assert.Contains(ItemFields.ProviderIds, query.DtoOptions.Fields);
+    }
+
+    [Fact]
+    public void A_shelf_the_library_holds_too_little_of_is_empty()
+    {
+        _server.AddLibrary("Films", open: true);
+        _server.Libraries.On("GetItemList", _ => new BaseItem[] { WithTmdb(1), WithTmdb(2), WithTmdb(3), WithTmdb(4), WithTmdb(5) });
+
+        Assert.Empty(Shelf("Films/pinned"));
+    }
+
+    [Fact]
+    public void A_theme_without_ids_asks_nothing()
+    {
+        // An empty list of ids is every film to Jellyfin's query. The library manager refuses one here.
+        _server.AddLibrary("Films", open: true);
+        File.WriteAllText(Path.Combine(_themes, "Films.json"), """{"themes": [{"id": "pinned", "name": "P", "films": [{}, {"tmdb": ""}, {"tmdb": null}, {}, {}, {}, {}]}]}""");
+
+        Assert.Empty(Shelf("Films/pinned"));
+    }
+
+    private static Movie WithTmdb(int id)
+    {
+        Movie film = new() { Id = Guid.NewGuid(), Name = $"Film {id}" };
+        film.SetProviderId(MetadataProvider.Tmdb, $"{id}");
+        return film;
+    }
+
+    private Guid[] Shelf(string theme) => [.. NewSection().GetResults(
+        new HomeScreenSectionPayload { UserId = _server.Alice.Id, AdditionalData = theme }, new QueryCollection()).Items.Select(i => i.Id)];
+
     private static object[] Films() => [.. Enumerable.Range(1, 8).Select(i => new { tmdb = $"{i}", title = $"Film {i}" })];
 
     private string?[] Shelves() => [.. NewSection().CreateInstances(_server.Alice.Id, 4).Select(s => s.DisplayText)];
 
     private ThemeSection NewSection() => new(_server.Users.Proxy, _server.Libraries.Proxy,
-        Fake<IDtoService>.Create().Proxy, new ThemeCatalogues(_time, NullLogger<ThemeCatalogues>.Instance), _time);
+        Fake<IDtoService>.Create().On("GetBaseItemDtos", args => ((IEnumerable<BaseItem>)args[0]!).Select(i => new BaseItemDto { Id = i.Id }).ToArray()).Proxy, new ThemeCatalogues(_time, NullLogger<ThemeCatalogues>.Instance), _time);
 }

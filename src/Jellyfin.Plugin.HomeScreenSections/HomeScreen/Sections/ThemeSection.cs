@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
@@ -29,8 +28,6 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
     {
         private const int c_defaultSeasonal = 2;
         private const int c_minFilms = 6;
-
-        private static readonly ConcurrentDictionary<(Guid User, Guid Folder), (DateTime Built, Dictionary<string, Guid> ByTmdb)> s_libraryMaps = new();
 
         public string? Section => "Theme";
 
@@ -163,13 +160,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 return new QueryResult<BaseItemDto>();
             }
 
-            Dictionary<string, Guid> byTmdb = LibraryMap(user, folder.Id);
-            Guid[] ids = theme.Films
-                .Select(f => f?.Tmdb is { } tmdb && byTmdb.TryGetValue(tmdb, out Guid id) ? id : Guid.Empty)
-                .Where(id => id != Guid.Empty)
-                .Distinct()
-                .ToArray();
-            if (ids.Length < c_minFilms)
+            // No ids would mean any id to the query below; and a shelf needs a few films anyway.
+            string[] wanted = theme.Films.Select(f => f?.Tmdb).OfType<string>().Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+            if (wanted.Length < c_minFilms)
             {
                 return new QueryResult<BaseItemDto>();
             }
@@ -181,15 +174,38 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 ImageTypes = new List<ImageType> { ImageType.Primary, ImageType.Thumb, ImageType.Backdrop }
             };
 
-            // The map's items were loaded with their ids alone; the row's films are loaded whole (images included),
-            // then put back in the catalogue's order.
-            Dictionary<Guid, BaseItem> loaded = m_libraryManager.GetItemList(new InternalItemsQuery(user)
+            // The shelf's films in one query, by their ids (Jellyfin.Database.Implementations/JellyfinQueryHelperExtensions.cs,
+            // WhereHasAnyProviderIds: provider and value both exact), whole, images included.
+            // Reason: no Limit, as the ids are one; straight from the library manager, because a folder's own query may
+            // put a film's collection in its place.
+            Dictionary<string, BaseItem> byTmdb = new Dictionary<string, BaseItem>(StringComparer.Ordinal);
+            foreach (BaseItem item in m_libraryManager.GetItemList(new InternalItemsQuery(user)
             {
-                ItemIds = ids,
-                DtoOptions = dtoOptions
-            }).ToDictionary(i => i.Id);
-            List<BaseItem> items = ids.Where(loaded.ContainsKey).Select(id => loaded[id]).ToList();
-            return new QueryResult<BaseItemDto>(m_dtoService.GetBaseItemDtos(items, dtoOptions, user));
+                ParentId = folder.Id,
+                Recursive = true,
+                IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
+                HasAnyProviderIds = new Dictionary<string, string[]>(StringComparer.Ordinal) { [nameof(MetadataProvider.Tmdb)] = wanted },
+                EnableTotalRecordCount = false,
+                DtoOptions = new DtoOptions
+                {
+                    // What the row's cards need, and the id to place each film by: Jellyfin 12 loads only what's asked for.
+                    Fields = [.. dtoOptions.Fields, ItemFields.ProviderIds],
+                    ImageTypeLimit = dtoOptions.ImageTypeLimit,
+                    ImageTypes = dtoOptions.ImageTypes
+                }
+            }))
+            {
+                if (item.GetProviderId(MetadataProvider.Tmdb) is { } tmdb)
+                {
+                    byTmdb.TryAdd(tmdb, item);
+                }
+            }
+
+            // In the catalogue's order.
+            BaseItem[] items = wanted.Select(id => byTmdb.GetValueOrDefault(id)).OfType<BaseItem>().ToArray();
+            return items.Length < c_minFilms
+                ? new QueryResult<BaseItemDto>()
+                : new QueryResult<BaseItemDto>(m_dtoService.GetBaseItemDtos(items, dtoOptions, user));
         }
 
         public HomeScreenSectionInfo GetInfo()
@@ -206,41 +222,6 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 AllowHideWatched = true,
                 PluginConfigurationOptions = GetPluginConfigurationOptions().ToArray()
             };
-        }
-
-        // The library's films and shows this viewer may see, by TMDb id; rebuilt every 15 minutes, so new additions
-        // join their themes within that. The library must be one the viewer may open: this doesn't check.
-        private Dictionary<string, Guid> LibraryMap(User user, Guid libraryId)
-        {
-            if (s_libraryMaps.TryGetValue((user.Id, libraryId), out var cached) && DateTime.UtcNow - cached.Built < TimeSpan.FromMinutes(15))
-            {
-                return cached.ByTmdb;
-            }
-
-            Dictionary<string, Guid> map = new Dictionary<string, Guid>(StringComparer.Ordinal);
-            if (m_libraryManager.GetParentItem(libraryId, user.Id) is not Folder folder)
-            {
-                folder = m_libraryManager.GetUserRootFolder();
-            }
-
-            foreach (BaseItem item in folder.GetItems(new InternalItemsQuery(user)
-            {
-                ParentId = libraryId,
-                IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
-                Recursive = true,
-                // Jellyfin 12 loads only the fields asked for: without ProviderIds every item comes back without them.
-                DtoOptions = new DtoOptions { Fields = new[] { ItemFields.ProviderIds }, EnableImages = false }
-            }).Items)
-            {
-                string? tmdb = item.GetProviderId(MetadataProvider.Tmdb);
-                if (!string.IsNullOrEmpty(tmdb))
-                {
-                    map.TryAdd(tmdb, item.Id);
-                }
-            }
-
-            s_libraryMaps[(user.Id, libraryId)] = (DateTime.UtcNow, map);
-            return map;
         }
 
         // "a, b ,c" -> ["a", "b", "c"], in order, blanks dropped.
