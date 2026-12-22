@@ -8,6 +8,7 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Jellyfin.Plugin.HomeScreenSections
 {
@@ -31,7 +32,9 @@ namespace Jellyfin.Plugin.HomeScreenSections
             serviceCollection.AddSingleton<UserSectionsDataCache>();
             serviceCollection.AddSingleton<PerUserComputedStatsCache>();
             // homelab: rows' answers per viewer and page, and their warm-up after a start.
+            serviceCollection.TryAddSingleton(TimeProvider.System);
             serviceCollection.AddSingleton<SectionResultCache>();
+            serviceCollection.AddHostedService(services => services.GetRequiredService<SectionResultCache>());
             serviceCollection.AddHostedService<SectionWarmupService>();
             serviceCollection.AddSingleton<ITranslationManager, TranslationManager>();
             serviceCollection.AddSingleton<IHomeScreenManager, HomeScreenManager>(services =>

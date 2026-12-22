@@ -1,43 +1,59 @@
-using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Threading.Channels;
+using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Library;
+using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.HomeScreenSections.Services
 {
     /// <summary>
-    /// homelab: each row's answer, kept for a viewer and a page (the user, 2026-12-19: rows took 300-600 ms on every
-    /// visit). Answers are not dropped to make someone wait: an out-of-date answer is served and rebuilt behind it,
-    /// one row at a time on a single background worker.
-    /// <list type="bullet">
-    /// <item>A viewer's watching (stopped or finished playback, marking watched) drops their Continue Watching, Next Up
-    /// and Watch Again at once (the next visit builds them, as people land on home straight from the player), and
-    /// rebuilds their other rows once they've been quiet for 5 seconds (a season marked at once is one rebuild).</item>
-    /// <item>Items added, removed or updated rebuild the rows that read the library once it has been quiet for
-    /// 2 minutes, or every 10 minutes while it never is (a season downloading is one rebuild, not one per episode).
-    /// Theme shelves aren't among them: they change with their catalogue file and the day.</item>
-    /// <item>A row older than its age limit (10 minutes; theme shelves 6 hours) is rebuilt after its next read has
-    /// been served the old answer: the net for what the events miss (the Trending list, late artwork).</item>
-    /// <item>Rows nobody has read in 7 days are dropped instead of rebuilt.</item>
-    /// </list>
+    /// homelab: each row's answer, kept for a viewer and a page, so that a visit doesn't wait for every row's queries.
+    /// Nobody is made to wait for a rebuild if the old answer is still theirs: it is served, and rebuilt behind it by
+    /// one background worker.
+    /// <para>
+    /// <b>Key:</b> <see cref="RowKey"/>: the viewer, the page, a registered row, its additional data, and the two query
+    /// parameters rows read. <b>Bound:</b> <see cref="c_rowsPerViewer"/> per viewer, the least recently read going first,
+    /// and <see cref="s_keptFor"/> since an answer was built.
+    /// </para>
+    /// <para>
+    /// <b>What makes an answer unusable</b> (<see cref="Inputs"/>, read before building and compared on every read, so an
+    /// answer that something changed under while it was being built is never taken for a current one): the viewer's
+    /// access, the settings, a theme shelf's day and catalogue, and, for the rows that must be exact as people land on
+    /// home straight from the player, anything the viewer watched. The next read builds it.
+    /// </para>
+    /// <para>
+    /// <b>What makes it out of date</b> (<see cref="Epochs"/>): the viewer's watching, once they've been quiet for
+    /// 5 seconds (a season marked at once is one rebuild); the library's changes, once it has been quiet for 2 minutes, or
+    /// every 10 minutes while it never is (a season downloading is one rebuild), except for theme shelves, which don't
+    /// change with it; and age, 10 minutes, or 6 hours for theme shelves, for what no event announces. Rows read within
+    /// the hour are rebuilt at once; one read later is served and rebuilt behind while it is under an hour old, and built
+    /// for the reader after that, so nobody is shown yesterday's library.
+    /// </para>
     /// </summary>
-    public class SectionResultCache : IDisposable
+    public sealed class SectionResultCache : BackgroundService
     {
+        internal const int c_rowsPerViewer = 128;
+
+        private static readonly TimeSpan s_tick = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan s_maxAge = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan s_catalogueMaxAge = TimeSpan.FromHours(6);
-        private static readonly TimeSpan s_userQuiet = TimeSpan.FromSeconds(5);
-        private static readonly TimeSpan s_unreadFor = TimeSpan.FromDays(7);
+        private static readonly TimeSpan s_viewerQuiet = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan s_inUse = TimeSpan.FromHours(1);
+        private static readonly TimeSpan s_keptFor = TimeSpan.FromDays(1);
 
         // Rows whose contents come from a catalogue, not from what the library gained: not rebuilt on library changes.
-        private static readonly HashSet<string> s_catalogueRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Theme" };
+        private static readonly HashSet<string> s_catalogueRows = new HashSet<string>(StringComparer.Ordinal) { "Theme" };
 
-        // Rows that must be exact as soon as the viewer has watched something: dropped, not rebuilt behind.
-        private static readonly HashSet<string> s_watchingRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        // Rows that must be exact as soon as the viewer has watched something.
+        private static readonly HashSet<string> s_watchingRows = new HashSet<string>(StringComparer.Ordinal)
         {
             "ContinueWatchingNextUp", "ContinueWatching", "NextUp", "WatchAgain"
         };
@@ -52,241 +68,430 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             UserDataSaveReason.UpdateUserData
         };
 
-        private sealed class Entry
-        {
-            public required Guid UserId { get; init; }
-            public required string Section { get; init; }
-            public required string? Page { get; init; }
-            public required Func<QueryResult<BaseItemDto>> Compute { get; init; }
-            public required string Version { get; set; }
-            public required QueryResult<BaseItemDto> Result { get; set; }
-            public DateTime At { get; set; }
-            public DateTime LastRead { get; set; }
-            public volatile bool Stale;
-        }
-
-        private readonly ConcurrentDictionary<string, Entry> m_entries = new ConcurrentDictionary<string, Entry>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, byte> m_queued = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
-        private readonly ConcurrentQueue<string> m_queue = new ConcurrentQueue<string>();
-        private readonly SemaphoreSlim m_work = new SemaphoreSlim(0);
-        private readonly ConcurrentDictionary<Guid, DateTime> m_userChanged = new ConcurrentDictionary<Guid, DateTime>();
-        private readonly LibraryChanges m_library = new LibraryChanges(TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10));
-        private readonly Timer m_tick;
-        private readonly CancellationTokenSource m_stop = new CancellationTokenSource();
+        private readonly IHomeScreenManager m_homeScreenManager;
+        private readonly IUserManager m_userManager;
+        private readonly IUserDataManager m_userDataManager;
+        private readonly ILibraryManager m_libraryManager;
+        private readonly TimeProvider m_time;
         private readonly ILogger<SectionResultCache> m_logger;
+        private readonly LibraryChanges m_library;
 
-        public SectionResultCache(IUserDataManager userDataManager, ILibraryManager libraryManager, ILogger<SectionResultCache> logger)
+        // Keys to rebuild. No more of them than kept rows: m_queued lets each in once.
+        private readonly Channel<RowKey> m_queue = Channel.CreateUnbounded<RowKey>(new UnboundedChannelOptions { SingleReader = true });
+
+        // Guards everything below. Nothing is called out to while it is held.
+        private readonly Lock m_gate = new Lock();
+        private readonly Dictionary<Guid, Viewer> m_viewers = new Dictionary<Guid, Viewer>(); // one per account that has asked for a row
+        private readonly Dictionary<Flight, Lazy<QueryResult<BaseItemDto>>> m_building = new Dictionary<Flight, Lazy<QueryResult<BaseItemDto>>>();
+        private readonly HashSet<RowKey> m_queued = new HashSet<RowKey>();
+        private long m_libraryEpoch;
+        private long m_order; // goes up with each build, as it reads its inputs: a later one's answer isn't replaced by an earlier one's
+        private bool m_listening;
+
+        public SectionResultCache(IHomeScreenManager homeScreenManager, IUserManager userManager, IUserDataManager userDataManager,
+            ILibraryManager libraryManager, TimeProvider time, ILogger<SectionResultCache> logger)
         {
+            m_homeScreenManager = homeScreenManager;
+            m_userManager = userManager;
+            m_userDataManager = userDataManager;
+            m_libraryManager = libraryManager;
+            m_time = time;
             m_logger = logger;
-            userDataManager.UserDataSaved += (_, e) =>
-            {
-                if (s_userReasons.Contains(e.SaveReason))
-                {
-                    foreach (KeyValuePair<string, Entry> pair in m_entries.Where(x => x.Value.UserId == e.UserId && s_watchingRows.Contains(x.Value.Section)))
-                    {
-                        m_entries.TryRemove(pair.Key, out Entry? _dropped);
-                    }
-
-                    m_userChanged[e.UserId] = DateTime.UtcNow;
-                }
-            };
-            libraryManager.ItemAdded += (_, _) => m_library.Changed(DateTime.UtcNow);
-            libraryManager.ItemRemoved += (_, _) => m_library.Changed(DateTime.UtcNow);
-            libraryManager.ItemUpdated += (_, _) => m_library.Changed(DateTime.UtcNow);
-            if (HomeScreenSectionsPlugin.Instance is { } plugin)
-            {
-                // Rows, pages and their settings can all change with the configuration: start over.
-                plugin.ConfigurationChanged += (_, _) => m_entries.Clear();
-            }
-
-            m_tick = new Timer(_ => Tick(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
-            _ = Task.Factory.StartNew(Work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+            m_library = new LibraryChanges(time, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10));
         }
 
-        /// <summary>The cache key of a row for a viewer, on the page being built.</summary>
-        public static string Key(Guid userId, string sectionType, string? additionalData, IQueryCollection? query)
+        /// <summary>What an answer was built from. An answer whose inputs differ from now's isn't the reader's any more.</summary>
+        /// <param name="Access">The viewer's access (<see cref="ViewerAccess"/>).</param>
+        /// <param name="Settings">The plugin's settings: Jellyfin replaces the object on a save, so this compares identities.</param>
+        /// <param name="Catalogue">A theme shelf's day and catalogue files; empty for other rows.</param>
+        /// <param name="Watched">The viewer's last change to what they've watched, for the rows that follow it at once.</param>
+        private sealed record Inputs(string Access, PluginConfiguration? Settings, string Catalogue, long Watched);
+
+        /// <summary>The settled changes an answer has seen; behind these it is out of date, but still the reader's.</summary>
+        [StructLayout(LayoutKind.Auto)]
+        private readonly record struct Epochs(long Viewer, long Library);
+
+        private readonly record struct Flight(RowKey Key, Inputs Inputs);
+
+        private sealed record Entry(RowRequest Request, QueryResult<BaseItemDto> Result, Inputs Inputs, Epochs Epochs, long BuiltAt, long Order)
         {
-            // The request's other parameters are part of the key, with dates cut to the day: the web client sends
-            // Next Up's cutoff as "now minus N days", a new value every time.
-            IEnumerable<string> rest = (query ?? new QueryCollection())
-                .Where(q => !string.Equals(q.Key, "userId", StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(q.Key, "additionalData", StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(q.Key, "library", StringComparison.OrdinalIgnoreCase)
-                            && !string.IsNullOrEmpty(q.Value.ToString()))
-                .OrderBy(q => q.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(q => q.Key.ToLowerInvariant() + "=" + Normalise(q.Value.ToString()));
-            return string.Join('|', new[] { userId.ToString("N"), PageContext.Library ?? string.Empty, sectionType, additionalData ?? string.Empty }.Concat(rest));
+            public long LastRead { get; set; } // guarded by m_gate
+        }
+
+        // All guarded by m_gate.
+        private sealed class Viewer
+        {
+            public Dictionary<RowKey, Entry> Rows { get; } = new Dictionary<RowKey, Entry>();
+
+            /// <summary>Goes up with each change to what they've watched.</summary>
+            public long Watched { get; set; }
+
+            /// <summary>When that last happened, until it has settled.</summary>
+            public long? WatchedAt { get; set; }
+
+            /// <summary>Goes up when a run of those changes has settled.</summary>
+            public long Epoch { get; set; }
         }
 
         /// <summary>
-        /// The row's answer: the kept one if there is one (rebuilt behind it when out of date), otherwise computed now.
-        /// <paramref name="compute"/> is kept to rebuild the row later, outside any request: it must not read the request.
+        /// The row's answer, for the page being built (<see cref="PageContext"/>): the kept one if it is still this
+        /// viewer's, otherwise built now, once for everyone asking at the same time. <paramref name="payload"/> names a
+        /// viewer the caller has authenticated. A row nobody registered is empty, and not kept.
         /// </summary>
-        public QueryResult<BaseItemDto> GetOrCompute(Guid userId, string sectionType, string key, Func<QueryResult<BaseItemDto>> compute)
+        public QueryResult<BaseItemDto> Get(string section, HomeScreenSectionPayload payload, IQueryCollection? query)
         {
-            DateTime now = DateTime.UtcNow;
-            string version = VersionOf(sectionType);
-            if (m_entries.TryGetValue(key, out Entry? entry) && entry.Version == version)
+            if (m_homeScreenManager.GetSection(section) == null || m_userManager.GetUserById(payload.UserId) is not { } user)
             {
-                entry.LastRead = now;
-                if (entry.Stale || now - entry.At >= MaxAge(sectionType))
-                {
-                    Enqueue(key);
-                }
-
-                return entry.Result;
+                return new QueryResult<BaseItemDto>(Array.Empty<BaseItemDto>());
             }
 
-            QueryResult<BaseItemDto> result = compute();
-            m_entries[key] = new Entry
+            RowRequest request = new RowRequest(section, payload, query);
+            string access = ViewerAccess.Of(user);
+            string catalogue = CatalogueOf(section);
+            PluginConfiguration? settings = HomeScreenSectionsPlugin.Instance?.Configuration;
+            Flight flight;
+            Lazy<QueryResult<BaseItemDto>>? building;
+            lock (m_gate)
             {
-                UserId = userId,
-                Section = sectionType,
-                Page = PageContext.Library,
-                Compute = compute,
-                Version = version,
-                Result = result,
-                At = now,
-                LastRead = now
-            };
+                Viewer viewer = ViewerOf(payload.UserId);
+                Inputs inputs = InputsOf(viewer, section, access, settings, catalogue);
+                Epochs epochs = EpochsOf(viewer, section);
+                if (viewer.Rows.TryGetValue(request.Key, out Entry? entry) && entry.Inputs == inputs)
+                {
+                    TimeSpan age = m_time.GetElapsedTime(entry.BuiltAt);
+                    bool behind = entry.Epochs != epochs;
+                    if (age < (behind ? s_inUse : s_keptFor))
+                    {
+                        entry.LastRead = m_time.GetTimestamp();
+                        if (behind || age >= MaxAge(section))
+                        {
+                            Enqueue(request.Key);
+                        }
+
+                        return entry.Result;
+                    }
+                }
+
+                // The inputs are part of what is being joined: someone who asks after a change doesn't get the answer of
+                // a build that began before it.
+                flight = new Flight(request.Key, inputs);
+                if (!m_building.TryGetValue(flight, out building))
+                {
+                    long order = ++m_order;
+                    building = new Lazy<QueryResult<BaseItemDto>>(() => Build(request, inputs, epochs, order, rebuild: false));
+                    m_building[flight] = building;
+                }
+            }
+
+            try
+            {
+                return building.Value;
+            }
+            finally
+            {
+                lock (m_gate)
+                {
+                    if (m_building.TryGetValue(flight, out Lazy<QueryResult<BaseItemDto>>? current) && ReferenceEquals(current, building))
+                    {
+                        m_building.Remove(flight);
+                    }
+                }
+            }
+        }
+
+        public override Task StartAsync(CancellationToken cancellationToken)
+        {
+            m_userDataManager.UserDataSaved += OnUserDataSaved;
+            m_libraryManager.ItemAdded += OnItemChanged;
+            m_libraryManager.ItemRemoved += OnItemChanged;
+            m_libraryManager.ItemUpdated += OnItemChanged;
+            lock (m_gate)
+            {
+                m_listening = true;
+            }
+
+            return base.StartAsync(cancellationToken);
+        }
+
+        public override Task StopAsync(CancellationToken cancellationToken)
+        {
+            StopListening();
+            return base.StopAsync(cancellationToken);
+        }
+
+        public override void Dispose()
+        {
+            StopListening();
+            base.Dispose();
+        }
+
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(WatchAsync(stoppingToken), RebuildAsync(stoppingToken));
+
+        /// <summary>One look at what has settled since the last: queues the rows in use that are now out of date.</summary>
+        internal void Settle()
+        {
+            bool library = m_library.TakeSettled();
+            int queued = 0, viewers = 0;
+            lock (m_gate)
+            {
+                if (library)
+                {
+                    m_libraryEpoch++;
+                }
+
+                foreach (Viewer viewer in m_viewers.Values)
+                {
+                    bool watched = viewer.WatchedAt is { } at && m_time.GetElapsedTime(at) >= s_viewerQuiet;
+                    if (watched)
+                    {
+                        viewer.WatchedAt = null;
+                        viewer.Epoch++;
+                        viewers++;
+                    }
+
+                    foreach (KeyValuePair<RowKey, Entry> row in viewer.Rows)
+                    {
+                        if (m_time.GetElapsedTime(row.Value.BuiltAt) >= s_keptFor)
+                        {
+                            viewer.Rows.Remove(row.Key);
+                        }
+                        else if ((watched || library) && row.Value.Epochs != EpochsOf(viewer, row.Key.Section) && m_time.GetElapsedTime(row.Value.LastRead) < s_inUse)
+                        {
+                            Enqueue(row.Key);
+                            queued++;
+                        }
+                    }
+                }
+            }
+
+            if (queued > 0)
+            {
+                m_logger.LogInformation("Home Screen Sections: rebuilding {Rows} rows (library changed: {Library}; viewers who watched something: {Viewers})", queued, library, viewers);
+            }
+        }
+
+        /// <summary>Rebuilds one queued row; false when none is waiting. The old answer stays if it fails.</summary>
+        internal bool RebuildNext()
+        {
+            if (!m_queue.Reader.TryRead(out RowKey? key))
+            {
+                return false;
+            }
+
+            Entry? entry;
+            lock (m_gate)
+            {
+                m_queued.Remove(key);
+                entry = m_viewers.GetValueOrDefault(key.UserId)?.Rows.GetValueOrDefault(key);
+            }
+
+            if (entry == null)
+            {
+                return true;
+            }
+
+            try
+            {
+                if (m_userManager.GetUserById(key.UserId) is not { } user)
+                {
+                    Forget(key.UserId);
+                    return true;
+                }
+
+                string access = ViewerAccess.Of(user);
+                string catalogue = CatalogueOf(key.Section);
+                PluginConfiguration? settings = HomeScreenSectionsPlugin.Instance?.Configuration;
+                Inputs inputs;
+                Epochs epochs;
+                long order;
+                lock (m_gate)
+                {
+                    Viewer viewer = ViewerOf(key.UserId);
+                    inputs = InputsOf(viewer, key.Section, access, settings, catalogue);
+                    epochs = EpochsOf(viewer, key.Section);
+                    order = ++m_order;
+                }
+
+                using (PageContext.Enter(entry.Request.Page))
+                {
+                    Build(entry.Request, inputs, epochs, order, rebuild: true);
+                }
+            }
+#pragma warning disable CA1031 // one row of many: the old answer stays, the rest are still rebuilt, and the next read queues it again
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                m_logger.LogWarning(e, "Home Screen Sections: rebuilding {Section} failed", key.Section);
+            }
+
+            return true;
+        }
+
+        /// <summary>How many answers are kept for a viewer.</summary>
+        internal int RowsOf(Guid userId)
+        {
+            lock (m_gate)
+            {
+                return m_viewers.GetValueOrDefault(userId)?.Rows.Count ?? 0;
+            }
+        }
+
+        private static TimeSpan MaxAge(string section) => s_catalogueRows.Contains(section) ? s_catalogueMaxAge : s_maxAge;
+
+        // Builds the row and keeps it with the inputs and epochs read before it began.
+        private QueryResult<BaseItemDto> Build(RowRequest request, Inputs inputs, Epochs epochs, long order, bool rebuild)
+        {
+            long began = m_time.GetTimestamp();
+            QueryResult<BaseItemDto> result = m_homeScreenManager.InvokeResultsDelegate(request.Section, request.Payload, request.Query);
+            Entry entry = new Entry(request, result, inputs, epochs, began, order);
+            lock (m_gate)
+            {
+                Viewer viewer = ViewerOf(request.Key.UserId);
+                Entry? kept = viewer.Rows.GetValueOrDefault(request.Key);
+                if (!m_listening // nothing would tell us it went out of date
+                    || (rebuild && kept == null) // dropped meanwhile
+                    || kept?.Order > order) // a later build finished first
+                {
+                    return result;
+                }
+
+                entry.LastRead = rebuild && kept != null ? kept.LastRead : began; // a rebuild isn't a read
+                viewer.Rows[request.Key] = entry;
+                if (viewer.Rows.Count > c_rowsPerViewer)
+                {
+                    viewer.Rows.Remove(viewer.Rows.MinBy(r => r.Value.LastRead).Key);
+                }
+            }
+
             return result;
         }
 
-        public void Dispose()
+        private void Forget(Guid userId)
         {
-            m_stop.Cancel();
-            m_tick.Dispose();
+            lock (m_gate)
+            {
+                m_viewers.Remove(userId);
+            }
         }
 
-        private void Tick()
+        // Called with m_gate held.
+        private Viewer ViewerOf(Guid userId)
+        {
+            if (!m_viewers.TryGetValue(userId, out Viewer? viewer))
+            {
+                m_viewers[userId] = viewer = new Viewer();
+            }
+
+            return viewer;
+        }
+
+        // Called with m_gate held.
+        private static Inputs InputsOf(Viewer viewer, string section, string access, PluginConfiguration? settings, string catalogue)
+            => new Inputs(access, settings, catalogue, s_watchingRows.Contains(section) ? viewer.Watched : 0);
+
+        // Called with m_gate held.
+        private Epochs EpochsOf(Viewer viewer, string section) => new Epochs(viewer.Epoch, s_catalogueRows.Contains(section) ? 0 : m_libraryEpoch);
+
+        // Called with m_gate held; an unbounded channel takes the key without waiting.
+        private void Enqueue(RowKey key)
+        {
+            if (m_queued.Add(key))
+            {
+                m_queue.Writer.TryWrite(key);
+            }
+        }
+
+        private void StopListening()
+        {
+            lock (m_gate)
+            {
+                m_listening = false;
+            }
+
+            m_userDataManager.UserDataSaved -= OnUserDataSaved;
+            m_libraryManager.ItemAdded -= OnItemChanged;
+            m_libraryManager.ItemRemoved -= OnItemChanged;
+            m_libraryManager.ItemUpdated -= OnItemChanged;
+        }
+
+        // Runs inside Jellyfin's save (Emby.Server.Implementations/Library/UserDataManager.cs), after its commit.
+        private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e)
+        {
+            if (!s_userReasons.Contains(e.SaveReason))
+            {
+                return;
+            }
+
+            long now = m_time.GetTimestamp();
+            lock (m_gate)
+            {
+                if (m_viewers.TryGetValue(e.UserId, out Viewer? viewer))
+                {
+                    viewer.Watched++;
+                    viewer.WatchedAt = now;
+                }
+            }
+        }
+
+        private void OnItemChanged(object? sender, ItemChangeEventArgs e) => m_library.Changed();
+
+        private async Task WatchAsync(CancellationToken stop)
+        {
+            using PeriodicTimer timer = new PeriodicTimer(s_tick, m_time);
+            try
+            {
+                while (await timer.WaitForNextTickAsync(stop))
+                {
+                    try
+                    {
+                        Settle();
+                    }
+#pragma warning disable CA1031 // the loop's outermost frame: an exception leaving ExecuteAsync stops Jellyfin
+                    catch (Exception e)
+#pragma warning restore CA1031
+                    {
+                        m_logger.LogWarning(e, "Home Screen Sections: checking the row cache failed");
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // shutting down
+            }
+        }
+
+        private async Task RebuildAsync(CancellationToken stop)
         {
             try
             {
-                DateTime now = DateTime.UtcNow;
-                foreach (KeyValuePair<Guid, DateTime> user in m_userChanged)
+                while (await m_queue.Reader.WaitToReadAsync(stop))
                 {
-                    if (now - user.Value >= s_userQuiet && m_userChanged.TryRemove(user))
+                    long began = m_time.GetTimestamp();
+                    int rows = 0;
+                    while (!stop.IsCancellationRequested && RebuildNext())
                     {
-                        Rebuild(e => e.UserId == user.Key, "a viewer's watching");
-                    }
-                }
-
-                if (m_library.Due(now))
-                {
-                    Rebuild(e => !s_catalogueRows.Contains(e.Section), "library changes");
-                }
-            }
-            catch (Exception e)
-            {
-                m_logger.LogWarning(e, "Home Screen Sections: checking the row cache failed");
-            }
-        }
-
-        // Marks the matching rows out of date and queues them; rows nobody has read in a week are dropped instead.
-        private void Rebuild(Func<Entry, bool> match, string why)
-        {
-            DateTime now = DateTime.UtcNow;
-            int queued = 0, dropped = 0;
-            foreach (KeyValuePair<string, Entry> pair in m_entries.Where(x => match(x.Value)))
-            {
-                if (now - pair.Value.LastRead >= s_unreadFor)
-                {
-                    m_entries.TryRemove(pair.Key, out _);
-                    dropped++;
-                    continue;
-                }
-
-                pair.Value.Stale = true;
-                Enqueue(pair.Key);
-                queued++;
-            }
-
-            m_logger.LogInformation("Home Screen Sections: rebuilding {Rows} rows after {Why} ({Dropped} unread rows dropped)", queued, why, dropped);
-        }
-
-        private void Enqueue(string key)
-        {
-            if (m_queued.TryAdd(key, 0))
-            {
-                m_queue.Enqueue(key);
-                m_work.Release();
-            }
-        }
-
-        private async Task Work()
-        {
-            int rebuilt = 0;
-            System.Diagnostics.Stopwatch batch = new System.Diagnostics.Stopwatch();
-            while (!m_stop.IsCancellationRequested)
-            {
-                if (rebuilt > 0 && m_queue.IsEmpty)
-                {
-                    m_logger.LogInformation("Home Screen Sections: rebuilt {Rows} rows in {Seconds:0.0} s", rebuilt, batch.Elapsed.TotalSeconds);
-                    rebuilt = 0;
-                }
-
-                try
-                {
-                    await m_work.WaitAsync(m_stop.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-
-                if (!m_queue.TryDequeue(out string? key))
-                {
-                    continue;
-                }
-
-                m_queued.TryRemove(key, out _);
-                if (rebuilt == 0)
-                {
-                    batch.Restart();
-                }
-
-                if (!m_entries.TryGetValue(key, out Entry? entry))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    // Clear the mark first: a change that lands while this runs marks it and queues it again.
-                    entry.Stale = false;
-                    DateTime started = DateTime.UtcNow;
-                    string version = VersionOf(entry.Section);
-                    QueryResult<BaseItemDto> result;
-                    using (PageContext.Enter(entry.Page))
-                    {
-                        result = entry.Compute();
+                        rows++;
                     }
 
-                    entry.Result = result;
-                    entry.Version = version;
-                    entry.At = started;
-                    rebuilt++;
+                    m_logger.LogInformation("Home Screen Sections: rebuilt {Rows} rows in {Seconds:0.0} s", rows, m_time.GetElapsedTime(began).TotalSeconds);
                 }
-                catch (Exception e)
-                {
-                    // Keep serving the old answer; the next read or change tries again.
-                    m_logger.LogWarning(e, "Home Screen Sections: rebuilding {Section} failed", entry.Section);
-                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // shutting down
             }
         }
 
-        private static TimeSpan MaxAge(string sectionType) => s_catalogueRows.Contains(sectionType) ? s_catalogueMaxAge : s_maxAge;
-
-        // What a theme shelf was built from besides the library: the day (the weekly draw, the seasonal windows) and
-        // the catalogue files. A shelf whose version differs is computed afresh on its read.
-        private static string VersionOf(string sectionType)
+        // What a theme shelf is built from besides the library: the day (the weekly draw, the seasonal windows) and the
+        // catalogue files.
+        private string CatalogueOf(string section)
         {
-            if (!s_catalogueRows.Contains(sectionType))
+            if (!s_catalogueRows.Contains(section))
             {
                 return string.Empty;
             }
 
-            string day = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string day = m_time.GetUtcNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             string? dir = HomeScreenSectionsPlugin.Instance?.Configuration?.ThemesDirectory;
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
             {
@@ -298,55 +503,6 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 .DefaultIfEmpty(0)
                 .Max();
             return day + "/" + written.ToString(CultureInfo.InvariantCulture);
-        }
-
-        private static string Normalise(string value)
-            => DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime d)
-                ? d.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-                : value;
-    }
-
-    /// <summary>
-    /// homelab: when a burst of library changes has settled: after <c>quiet</c> without a change, or after
-    /// <c>maxWait</c> since the burst's first change if it never goes quiet.
-    /// </summary>
-    public sealed class LibraryChanges
-    {
-        private readonly TimeSpan m_quiet;
-        private readonly TimeSpan m_maxWait;
-        private readonly object m_lock = new object();
-        private DateTime? m_first;
-        private DateTime? m_last;
-
-        public LibraryChanges(TimeSpan quiet, TimeSpan maxWait)
-        {
-            m_quiet = quiet;
-            m_maxWait = maxWait;
-        }
-
-        public void Changed(DateTime now)
-        {
-            lock (m_lock)
-            {
-                m_first ??= now;
-                m_last = now;
-            }
-        }
-
-        /// <summary>True once per settled burst; the next change starts a new one.</summary>
-        public bool Due(DateTime now)
-        {
-            lock (m_lock)
-            {
-                if (m_first is not { } first || m_last is not { } last || (now - last < m_quiet && now - first < m_maxWait))
-                {
-                    return false;
-                }
-
-                m_first = null;
-                m_last = null;
-                return true;
-            }
         }
     }
 }

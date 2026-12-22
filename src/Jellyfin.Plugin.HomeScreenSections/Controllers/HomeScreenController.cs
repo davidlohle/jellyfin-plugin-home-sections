@@ -367,11 +367,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Controllers
             };
 
             // homelab: kept per viewer and page (Services/SectionResultCache.cs).
-            // The row is rebuilt later outside this request, so it gets its own copy of the query.
-            string key = SectionResultCache.Key(authenticatedUserId, sectionType, additionalData, Request.Query);
-            QueryCollection query = new QueryCollection(Request.Query.ToDictionary(q => q.Key, q => q.Value));
-            return m_resultCache.GetOrCompute(authenticatedUserId, sectionType, key,
-                () => m_homeScreenManager.InvokeResultsDelegate(sectionType, payload, query));
+            return m_resultCache.Get(sectionType, payload, Request.Query);
         }
 
         [HttpPost("RegisterSection")]

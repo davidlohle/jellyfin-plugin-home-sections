@@ -1,11 +1,7 @@
 using Jellyfin.Data;
-using Jellyfin.Data.Enums;
-using Jellyfin.Database.Implementations.Entities;
-using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.HomeScreenSections.Library;
 using Jellyfin.Plugin.HomeScreenSections.Model.Dto;
 using MediaBrowser.Controller.Library;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -14,61 +10,49 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
     /// <summary>
     /// homelab: a minute after Jellyfin starts, builds home and each library page for everyone active in the last 30
     /// days, through the same caches a visit uses, so the first visitor after a restart doesn't wait for every row to
-    /// be computed cold (3-4 s on home, 2026-12-19). One viewer at a time, in the background; failures are logged.
+    /// be computed cold. One viewer at a time, in the background; failures are logged.
     /// </summary>
-    public class SectionWarmupService : IHostedService, IDisposable
+    public sealed class SectionWarmupService : BackgroundService
     {
         private static readonly TimeSpan s_delay = TimeSpan.FromMinutes(1);
         private static readonly TimeSpan s_activeWithin = TimeSpan.FromDays(30);
 
         private readonly HomeScreenSectionService m_sections;
-        private readonly IHomeScreenManager m_homeScreenManager;
         private readonly SectionResultCache m_cache;
         private readonly IUserManager m_userManager;
         private readonly ILibraryManager m_libraryManager;
+        private readonly TimeProvider m_time;
         private readonly ILogger<SectionWarmupService> m_logger;
-        private CancellationTokenSource? m_stop;
 
-        public SectionWarmupService(HomeScreenSectionService sections, IHomeScreenManager homeScreenManager, SectionResultCache cache,
-            IUserManager userManager, ILibraryManager libraryManager, ILogger<SectionWarmupService> logger)
+        public SectionWarmupService(HomeScreenSectionService sections, SectionResultCache cache, IUserManager userManager,
+            ILibraryManager libraryManager, TimeProvider time, ILogger<SectionWarmupService> logger)
         {
             m_sections = sections;
-            m_homeScreenManager = homeScreenManager;
             m_cache = cache;
             m_userManager = userManager;
             m_libraryManager = libraryManager;
+            m_time = time;
             m_logger = logger;
         }
 
-        public Task StartAsync(CancellationToken cancellationToken)
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            m_stop = new CancellationTokenSource();
-            CancellationToken stop = m_stop.Token;
-            _ = Task.Run(async () =>
+            try
             {
-                try
-                {
-                    await Task.Delay(s_delay, stop).ConfigureAwait(false);
-                    Warm(stop);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (Exception e)
-                {
-                    m_logger.LogWarning(e, "Home Screen Sections: warming the rows failed");
-                }
-            }, stop);
-            return Task.CompletedTask;
+                await Task.Delay(s_delay, m_time, stoppingToken);
+                Warm(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                // shutting down
+            }
+#pragma warning disable CA1031 // the service's outermost frame: an exception leaving it stops Jellyfin, and without a warm-up the first visit is only slower
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                m_logger.LogWarning(e, "Home Screen Sections: warming the rows failed");
+            }
         }
-
-        public Task StopAsync(CancellationToken cancellationToken)
-        {
-            m_stop?.Cancel();
-            return Task.CompletedTask;
-        }
-
-        public void Dispose() => m_stop?.Dispose();
 
         private void Warm(CancellationToken stop)
         {
@@ -77,12 +61,12 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 return;
             }
 
-            DateTime since = DateTime.UtcNow - s_activeWithin;
+            DateTime since = m_time.GetUtcNow().UtcDateTime - s_activeWithin;
             User[] users = m_userManager.GetUsers()
                 .Where(u => !u.HasPermission(PermissionKind.IsDisabled) && (u.LastActivityDate ?? DateTime.MinValue) > since)
                 .ToArray();
-            // Home, then each library page by its library's id (the id the web client sends).
-            List<(string? Page, Guid? LibraryId)> pages = new List<(string?, Guid?)> { (null, null) };
+            // The library pages, each by its library's id (the id the web client sends).
+            List<(string Page, Guid LibraryId)> pages = new List<(string, Guid)>();
             foreach (var folder in m_libraryManager.GetVirtualFolders())
             {
                 if (PageContext.FindPage(config, folder.Name) is { } page && Guid.TryParse(folder.ItemId, out Guid id))
@@ -91,44 +75,52 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
                 }
             }
 
-            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            long began = m_time.GetTimestamp();
             int rows = 0;
             foreach (User user in users)
             {
-                foreach ((string? page, Guid? libraryId) in pages)
+                rows += WarmPage(user, null, null, stop);
+                foreach ((string page, Guid libraryId) in pages)
                 {
-                    stop.ThrowIfCancellationRequested();
-                    using IDisposable scope = PageContext.Enter(page);
-                    List<HomeScreenSectionInfo>? sections = m_sections.MonitorLiveUpdatedSectionsForUser(user.Id, null, 1);
-                    foreach (HomeScreenSectionInfo section in sections ?? new List<HomeScreenSectionInfo>())
+                    if (m_libraryManager.OpenLibrary(user, libraryId) != null)
                     {
-                        if (string.IsNullOrEmpty(section.Section))
-                        {
-                            continue;
-                        }
-
-                        HomeScreenSectionPayload payload = new HomeScreenSectionPayload
-                        {
-                            UserId = user.Id,
-                            AdditionalData = section.AdditionalData,
-                            LibraryId = libraryId
-                        };
-                        try
-                        {
-                            string key = SectionResultCache.Key(user.Id, section.Section, section.AdditionalData, null);
-                            m_cache.GetOrCompute(user.Id, section.Section, key, () => m_homeScreenManager.InvokeResultsDelegate(section.Section, payload, new QueryCollection()));
-                            rows++;
-                        }
-                        catch (Exception e)
-                        {
-                            m_logger.LogWarning(e, "Home Screen Sections: couldn't warm {Section} for {User}", section.Section, user.Username);
-                        }
+                        rows += WarmPage(user, page, libraryId, stop);
                     }
                 }
             }
 
-            m_logger.LogInformation("Home Screen Sections: warmed {Rows} rows on {Pages} pages for {Users} viewers in {Seconds:0.0} s",
-                rows, pages.Count, users.Length, clock.Elapsed.TotalSeconds);
+            m_logger.LogInformation("Home Screen Sections: warmed {Rows} rows for {Users} viewers in {Seconds:0.0} s",
+                rows, users.Length, m_time.GetElapsedTime(began).TotalSeconds);
+        }
+
+        // Home, or a library's page: its layout, then each row on it.
+        private int WarmPage(User user, string? page, Guid? libraryId, CancellationToken stop)
+        {
+            stop.ThrowIfCancellationRequested();
+            using IDisposable scope = PageContext.Enter(page);
+            int rows = 0;
+            foreach (HomeScreenSectionInfo section in m_sections.MonitorLiveUpdatedSectionsForUser(user.Id, null, 1) ?? new List<HomeScreenSectionInfo>())
+            {
+                stop.ThrowIfCancellationRequested();
+                if (string.IsNullOrEmpty(section.Section))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    m_cache.Get(section.Section, new HomeScreenSectionPayload { UserId = user.Id, AdditionalData = section.AdditionalData, LibraryId = libraryId }, null);
+                    rows++;
+                }
+#pragma warning disable CA1031 // one row of many: its first visitor builds it, the rest are still warmed
+                catch (Exception e)
+#pragma warning restore CA1031
+                {
+                    m_logger.LogWarning(e, "Home Screen Sections: couldn't warm {Section} for user {User}", section.Section, user.Id);
+                }
+            }
+
+            return rows;
         }
     }
 }
