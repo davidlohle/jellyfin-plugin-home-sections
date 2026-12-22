@@ -27,6 +27,7 @@ public sealed class SectionResultCacheTests : IDisposable
     private readonly Server _server = new();
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 3, 4, 12, 0, 0, TimeSpan.Zero));
     private readonly Fake<IUserDataManager> _userData = Fake<IUserDataManager>.Create();
+    private readonly PerUserComputedStatsCache _statistics;
     private readonly SectionResultCache _cache;
     private int _built;
     private Action<int> _whileBuilding = _ => { };
@@ -35,6 +36,7 @@ public sealed class SectionResultCacheTests : IDisposable
     {
         _plugin = plugin;
         plugin.Save(new PluginConfiguration());
+        _statistics = new PerUserComputedStatsCache(_userData.Proxy, NullLogger<PerUserComputedStatsCache>.Instance, _time, _server.Users.Proxy);
         _cache = NewCache();
         Listen(_cache);
     }
@@ -388,6 +390,124 @@ public sealed class SectionResultCacheTests : IDisposable
     }
 
     [Fact]
+    public void A_row_built_from_old_statistics_is_rebuilt_from_current_ones()
+    {
+        // Watch Again, as its section does it: the row shows how many titles the statistics counted when they ran.
+        int watched = 0;
+        int row = 0;
+        _whileBuilding = _ => row = Statistics(() => watched);
+        Read("WatchAgain");
+        watched = 1;
+        Watched();
+
+        Read("WatchAgain");
+        Assert.Equal(0, row); // nobody waits for the count
+        Assert.True(_cache.RebuildNext());
+        Assert.Equal(1, row);
+        Assert.Equal(3, Read("WatchAgain"));
+        Assert.False(_cache.RebuildNext());
+    }
+
+    [Fact]
+    public void Something_watched_while_the_statistics_run_is_not_lost()
+    {
+        int watched = 0;
+        int row = 0;
+        _whileBuilding = _ => row = Statistics(() =>
+        {
+            int counted = watched;
+            if (counted == 0)
+            {
+                watched = 1;
+                Watched();
+            }
+
+            return counted;
+        });
+        Read("WatchAgain");
+
+        Read("WatchAgain");
+        Assert.True(_cache.RebuildNext());
+
+        Assert.Equal(1, row);
+    }
+
+    [Fact]
+    public void Statistics_from_before_an_access_change_are_not_used()
+    {
+        int row = 0;
+        _whileBuilding = _ => row = Statistics(() => _server.Alice.MaxParentalRatingScore ?? 100);
+        Read("WatchAgain");
+        _server.Alice.MaxParentalRatingScore = 6;
+
+        Read("WatchAgain");
+
+        Assert.Equal(6, row);
+    }
+
+    [Fact]
+    public void Statistics_read_while_a_page_lists_its_rows_follow_the_viewers_access()
+    {
+        // Outside a kept row: a page asks for the names of its genre, studio, decade and person rows.
+        int Rating() => Statistics(() => _server.Alice.MaxParentalRatingScore ?? 100);
+        Assert.Equal(100, Rating());
+
+        _server.Alice.MaxParentalRatingScore = 6;
+
+        Assert.Equal(6, Rating());
+        Assert.Equal(6, Statistics(() => throw new InvalidOperationException("kept, so not computed again")));
+    }
+
+    [Fact]
+    public void Statistics_that_fail_in_a_rebuild_leave_the_old_answer()
+    {
+        bool broken = false;
+        _whileBuilding = _ => Statistics(() => broken ? throw new InvalidOperationException("broken") : 1);
+        Read("Row");
+        broken = true;
+        Watched();
+        _time.Advance(TimeSpan.FromSeconds(5));
+        _cache.Settle();
+
+        Assert.True(_cache.RebuildNext());
+
+        Assert.Equal(1, Read("Row"));
+    }
+
+    [Fact]
+    public async Task Outside_a_kept_row_old_statistics_are_served_and_refreshed_behind_as_upstream_does()
+    {
+        TaskCompletionSource refreshed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.Equal(1, Statistics(() => 1));
+        Watched();
+
+        Assert.Equal(1, Statistics(() =>
+        {
+            refreshed.TrySetResult();
+            return 2;
+        }));
+
+        await refreshed.Task.OrHang();
+    }
+
+    [Fact]
+    public void Statistics_refreshed_behind_a_reader_are_kept_under_the_access_they_were_asked_for_with()
+    {
+        // Whoever loads the viewer from the refresh's own thread finds a lower rating.
+        int reader = Environment.CurrentManagedThreadId;
+        User tightened = new("alice", "auth", "reset") { Id = _server.Alice.Id, MaxParentalRatingScore = 6 };
+        _server.Users.On("GetUserById", _ => Environment.CurrentManagedThreadId == reader ? _server.Alice : tightened);
+        Assert.Equal(1, Statistics(() => 1));
+        Watched();
+        Assert.Equal(1, Statistics(() => 2));
+
+        // The old ones until the refresh is done, then the refreshed: this reader has nothing to compute.
+        int read = 1;
+        Assert.True(SpinWait.SpinUntil(() => (read = Statistics(() => throw new InvalidOperationException("not the reader's to compute"))) != 1, Hang.Limit));
+        Assert.Equal(2, read);
+    }
+
+    [Fact]
     public void A_removed_accounts_rows_go()
     {
         Read();
@@ -433,6 +553,9 @@ public sealed class SectionResultCacheTests : IDisposable
         Assert.True(running.ExecuteTask!.IsCompletedSuccessfully);
     }
 
+    private int Statistics(Func<int> compute)
+        => _statistics.TryGetOrCompute(_server.Alice.Id, "watch-again-candidates", TimeSpan.FromHours(24), compute, out int value) ? value : -1;
+
     private static string ThisFile([CallerFilePath] string path = "") => path;
 
     private static QueryCollection Query(params (string Name, string Value)[] values)
@@ -473,6 +596,6 @@ public sealed class SectionResultCacheTests : IDisposable
                 _whileBuilding(n);
                 return new QueryResult<BaseItemDto> { TotalRecordCount = n };
             });
-        return new SectionResultCache(manager.Proxy, _server.Users.Proxy, _userData.Proxy, _server.Libraries.Proxy, _time, NullLogger<SectionResultCache>.Instance);
+        return new SectionResultCache(manager.Proxy, _server.Users.Proxy, _userData.Proxy, _server.Libraries.Proxy, _statistics, _time, NullLogger<SectionResultCache>.Instance);
     }
 }

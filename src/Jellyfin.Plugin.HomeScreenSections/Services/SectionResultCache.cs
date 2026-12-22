@@ -89,8 +89,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         private bool m_listening;
 
         public SectionResultCache(IHomeScreenManager homeScreenManager, IUserManager userManager, IUserDataManager userDataManager,
-            ILibraryManager libraryManager, TimeProvider time, ILogger<SectionResultCache> logger)
+            ILibraryManager libraryManager, PerUserComputedStatsCache statistics, TimeProvider time, ILogger<SectionResultCache> logger)
         {
+            // Not used here, but it must exist first: both listen to UserDataSaved, handlers run in the order they
+            // subscribed, and a row built between the two has to find its statistics marked old already.
+            _ = statistics;
             m_homeScreenManager = homeScreenManager;
             m_userManager = userManager;
             m_userDataManager = userDataManager;
@@ -110,6 +113,9 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         /// <summary>The settled changes an answer has seen; behind these it is out of date, but still the reader's.</summary>
         [StructLayout(LayoutKind.Auto)]
         private readonly record struct Epochs(long Viewer, long Library);
+
+        // Epochs only go up from 0: an answer with these is always behind.
+        private static readonly Epochs s_behind = new Epochs(-1, -1);
 
         private readonly record struct Flight(RowKey Key, Inputs Inputs);
 
@@ -342,8 +348,15 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
         private QueryResult<BaseItemDto> Build(RowRequest request, Inputs inputs, Epochs epochs, long order, bool rebuild)
         {
             long began = m_time.GetTimestamp();
+            using RowBuild building = RowBuild.Begin(inputs.Access, needsCurrent: rebuild);
             QueryResult<BaseItemDto> result = m_homeScreenManager.InvokeResultsDelegate(request.Section, request.Payload, request.Query);
-            Entry entry = new Entry(request, result, inputs, epochs, began, order);
+            if (rebuild && building.Outdated)
+            {
+                return result; // its statistics couldn't be computed (the statistics cache logged it): the old answer stays
+            }
+
+            // Built from old statistics: behind already, and rebuilt from current ones at once.
+            Entry entry = new Entry(request, result, inputs, building.Outdated ? s_behind : epochs, began, order);
             lock (m_gate)
             {
                 Viewer viewer = ViewerOf(request.Key.UserId);
@@ -357,6 +370,11 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
 
                 entry.LastRead = rebuild && kept != null ? kept.LastRead : began; // a rebuild isn't a read
                 viewer.Rows[request.Key] = entry;
+                if (building.Outdated)
+                {
+                    Enqueue(request.Key);
+                }
+
                 if (viewer.Rows.Count > c_rowsPerViewer)
                 {
                     viewer.Rows.Remove(viewer.Rows.MinBy(r => r.Value.LastRead).Key);
