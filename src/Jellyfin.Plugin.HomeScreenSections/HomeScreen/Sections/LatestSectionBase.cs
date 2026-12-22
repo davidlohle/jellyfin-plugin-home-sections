@@ -87,6 +87,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             DateTime currentDate = DateTime.Now;
             DateTime stopDate = DateTime.Parse("01/01/1887"); // The first movie ever was 1888 so this should be safe, we never expect to get as far back as this but we need an escape.
             bool continueSearching = true;
+            DateTime now = currentDate;
+            NewestFirst newest = new NewestFirst(32); // homelab: the months are looked at in memory. Fifteen before the last month and its sixteen fit in the first read.
 
             do
             {
@@ -99,13 +101,13 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                         folder = m_libraryManager.GetUserRootFolder();
                     }
 
-                    var items = folder.GetItems(new InternalItemsQuery(user)
+                    var items = newest.Between(x.ItemId, currentDate.Subtract(TimeSpan.FromDays(dayIncrement)), currentDate, 16, limit => folder.GetItems(new InternalItemsQuery(user)
                     {
                         IncludeItemTypes = new[]
                         {
                             SectionItemKind
                         },
-                        Limit = 16,
+                        Limit = limit,
                         OrderBy = new[]
                         {
                             (ItemSortBy.PremiereDate, SortOrder.Descending)
@@ -113,12 +115,12 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                         IsPlayed = isPlayed,
                         ParentId = Guid.Parse(x.ItemId),
                         Recursive = true,
-                        MaxPremiereDate = currentDate,
-                        MinPremiereDate = currentDate.Subtract(TimeSpan.FromDays(dayIncrement)),
-                        EnableTotalRecordCount = true // This might have to go
-                    });
+                        MaxPremiereDate = now,
+                        CollapseBoxSetItems = false, // homelab: films, never their collections: a collection has a date of its own, or none, and the months are told apart by the films'
+                        EnableTotalRecordCount = false
+                    }).Items);
 
-                    return (Items: items.Items, items.Items.Count, items.TotalRecordCount);
+                    return (Items: items, items.Count);
                 }).ToArray();
                 
                 var itemsToAdd = latestMovies

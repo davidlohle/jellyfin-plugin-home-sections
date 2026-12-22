@@ -76,6 +76,8 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Latest
             DateTime currentDate = DateTime.Now;
             DateTime stopDate = DateTime.Parse("01/01/1925"); // The first show ever was 1925 so this should be safe, we never expect to get as far back as this but we need an escape.
             bool continueSearching = true;
+            DateTime now = currentDate;
+            NewestFirst newest = new NewestFirst(200); // homelab: the months are looked at in memory
             
             do
             {
@@ -90,23 +92,20 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.Latest
                         folder = m_libraryManager.GetUserRootFolder();
                     }
 
-                    var items = folder.GetItems(new InternalItemsQuery(user)
+                    return newest.Between(x.ItemId, currentDate.Subtract(TimeSpan.FromDays(dayIncrement)), currentDate, 200, limit => folder.GetItems(new InternalItemsQuery(user)
                     {
                         IncludeItemTypes = new[] { SectionItemKind },
                         OrderBy = new[] { (ItemSortBy.PremiereDate, SortOrder.Descending) },
-                        Limit = 200, // Enough to find 16 unique series even with multi-episode releases
+                        Limit = limit, // 200 a month: enough to find 16 unique series even with multi-episode releases
                         IsVirtualItem = false,
                         IsPlayed = isPlayed,
                         Recursive = true,
                         ParentId = folder.Id,
-                        MaxPremiereDate = currentDate,
-                        MinPremiereDate = currentDate.Subtract(TimeSpan.FromDays(dayIncrement)),
+                        MaxPremiereDate = now,
                         // homelab: only the ids and dates are read here, so nothing else is loaded or counted.
                         EnableTotalRecordCount = false,
                         DtoOptions = new DtoOptions { Fields = Array.Empty<ItemFields>(), EnableImages = false, EnableUserData = false }
-                    });
-
-                    return items.Items;
+                    }).Items);
                 }).ToArray();
 
                 var recentEpisodes = mainQuery.SelectMany(x => x).OfType<Episode>()
