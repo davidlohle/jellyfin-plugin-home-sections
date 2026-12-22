@@ -1,19 +1,40 @@
-# The homelab's build of this plugin (davidlohle/homelab, docs/jellyfin.md "Plugins"): upstream's release with
-# our patches on a homelab/<version> branch, built from source here rather than by hand, for one Jellyfin
-# version. A tag <upstream version>-homelab.<n> on that branch publishes Release-<jellyfin>.zip, shaped like
-# upstream's (the DLL, its .pdb and .deps.json, logo.png); homelab pins it by the SHA-256 GitHub records.
-# Temporary: the patches are offered upstream, and this fork goes once upstream ships them.
+# This fork's build of the plugin: upstream's release with our changes on a homelab/<version> branch, built from
+# source for one Jellyfin version. A tag <upstream version>-homelab.<n> on that branch runs our tests and the rules on
+# our lines, then publishes Release-<jellyfin>.zip, shaped like upstream's (the DLL, its .pdb and .deps.json,
+# logo.png), to be pinned by the SHA-256 GitHub records. We carry our changes from one upstream release to the next.
+#
+# No -p:GitBranch: upstream's project file takes it from the checkout, and only its daily download of wording read it,
+# which this build doesn't have (Services/DailyTranslationCacheService.cs).
 name: homelab release
 on:
   push:
     tags: ["*-homelab.*"]
 permissions:
-  contents: write
+  contents: read
 env:
   JELLYFIN_VERSION: "12.4.0"
 jobs:
-  release:
+  # On its own, so that the tests and the analyzers run without the token that can publish.
+  test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # tests/check compares with the commit this fork left upstream at
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Our tests
+        run: tests/run
+      - name: The rules, on our lines
+        run: tests/check
+  release:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
