@@ -15,7 +15,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 {
-    public class NewShowsSection : IHomeScreenSection
+    public sealed class NewShowsSection : IHomeScreenSection
     {
         private const int c_itemLimit = 16;
         private const int c_defaultWindowDays = 45;
@@ -30,7 +30,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
 
         public string? Route => null;
 
-        public string? AdditionalData { get; set; } = null;
+        public string? AdditionalData { get; set; }
 
         public object? OriginalPayload => null;
 
@@ -38,13 +38,16 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
         private readonly IUserManager m_userManager;
         private readonly ILibraryManager m_libraryManager;
         private readonly IDtoService m_dtoService;
+        private readonly TimeProvider m_time;
 
         public NewShowsSection(
             IHomeScreenManager homeScreenManager,
             IUserManager userManager,
             ILibraryManager libraryManager,
-            IDtoService dtoService)
+            IDtoService dtoService,
+            TimeProvider time)
         {
+            m_time = time;
             m_showsSection = homeScreenManager.GetSection("RecentlyAddedShows") as RecentlyAddedShowsSection;
             m_userManager = userManager;
             m_libraryManager = libraryManager;
@@ -83,7 +86,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             };
 
             HashSet<string> excludedLibraries = HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "excludedLibraries").ToNameSet();
-            DateTime now = DateTime.UtcNow;
+            DateTime now = m_time.GetUtcNow().UtcDateTime;
             DateTime oldest = now.AddDays(-GetWindowDays());
 
             Dictionary<(string ShowKey, int SeasonNumber), SeasonPremiere> seasons = new Dictionary<(string, int), SeasonPremiere>();
@@ -150,7 +153,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 i => m_dtoService.GetBaseItemDto(i, dtoOptions, user)));
         }
 
-        private IReadOnlyList<BaseItem> GetPremieredItems(User? user, Folder folder, BaseItemKind itemKind, DateTime oldest, DateTime newest)
+        private static IReadOnlyList<BaseItem> GetPremieredItems(User? user, Folder folder, BaseItemKind itemKind, DateTime oldest, DateTime newest)
         {
             return folder.GetItems(new InternalItemsQuery(user)
             {

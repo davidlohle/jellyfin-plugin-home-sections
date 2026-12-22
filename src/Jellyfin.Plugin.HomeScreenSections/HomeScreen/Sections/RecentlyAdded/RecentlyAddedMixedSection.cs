@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
 {
-    public class RecentlyAddedMixedSection : IHomeScreenSection
+    public sealed class RecentlyAddedMixedSection : IHomeScreenSection
     {
         private const int c_itemLimit = 16;
 
@@ -24,7 +24,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
 
         public string? Route => null;
 
-        public string? AdditionalData { get; set; } = null;
+        public string? AdditionalData { get; set; }
 
         public object? OriginalPayload => null;
 

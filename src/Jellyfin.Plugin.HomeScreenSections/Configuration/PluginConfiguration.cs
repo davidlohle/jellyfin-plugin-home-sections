@@ -111,7 +111,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Configuration
 
         // homelab: rows sharing an OrderIndex form a pool; when any of them sets PoolPick, each viewer's page shows
         // that many of the pool, drawn afresh each time the page is built (0: all of them, in a shuffled order).
-        public int PoolPick { get; set; } = 0;
+        public int PoolPick { get; set; }
         
         [XmlArray("PluginConfigurations")]
         [XmlArrayItem("Entry")]
@@ -159,7 +159,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Configuration
     }
     
     // homelab: a library's own page: its rows, as home's (SectionSettings), for the library named here.
-    public class LibraryPage
+    public sealed class LibraryPage
     {
         public string Library { get; set; } = string.Empty;
 

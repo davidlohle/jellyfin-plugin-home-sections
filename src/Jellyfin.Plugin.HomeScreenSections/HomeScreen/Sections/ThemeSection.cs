@@ -1,6 +1,4 @@
 using System.Globalization;
-using Jellyfin.Data.Enums;
-using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.HomeScreenSections.Configuration;
 using Jellyfin.Plugin.HomeScreenSections.Helpers;
 using Jellyfin.Plugin.HomeScreenSections.Library;
@@ -24,7 +22,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
     /// found by their TMDb id in the page's library, in the catalogue's order; films the library doesn't hold, or
     /// the viewer may not see, are left out.
     /// </summary>
-    public class ThemeSection : IHomeScreenSection
+    public sealed class ThemeSection : IHomeScreenSection
     {
         private const int c_defaultSeasonal = 2;
         private const int c_minFilms = 6;
@@ -99,9 +97,13 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 }
             }
 
-            foreach ((string lib, string id) in ParseList(HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "pinned"))
-                .Select(SplitRef).Where(r => r.Library != null).Select(r => (r.Library!, r.Id)))
+            foreach ((string? lib, string id) in ParseList(HomeScreenSectionPayload.GetEffectiveStringConfig(Section ?? string.Empty, "pinned")).Select(SplitRef))
             {
+                if (lib == null)
+                {
+                    continue;
+                }
+
                 ThemeCatalogue.Theme? theme = m_catalogues.Find(lib)?.Themes.FirstOrDefault(t => t.Id == id);
                 if (theme != null)
                 {
@@ -126,11 +128,13 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             {
                 // This week's draw: the same for everyone this week, different each week and for each library.
                 List<ThemeCatalogue.Theme> regular = (m_catalogues.Find(page)?.Themes ?? Array.Empty<ThemeCatalogue.Theme>())
-                    .Where(t => t.Season == null && !taken.Contains(page + "/" + t.Id)).ToList();
+                    .Where(t => t.Season == null && !taken.Contains(page + "/" + t.Id)).OrderBy(t => t.Id, StringComparer.Ordinal).ToList();
                 int seed = (ISOWeek.GetYear(today) * 100) + ISOWeek.GetWeekOfYear(today);
                 seed = unchecked((seed * 397) ^ StableHash(page));
+#pragma warning disable RS0030 // the seed is the point: everyone gets the same draw all week
                 Random rnd = new Random(seed);
-                foreach (ThemeCatalogue.Theme theme in regular.OrderBy(t => t.Id, StringComparer.Ordinal).OrderBy(_ => rnd.Next()).Take(instanceCount))
+#pragma warning restore RS0030
+                foreach (ThemeCatalogue.Theme theme in regular.OrderBy(_ => rnd.Next()).Take(instanceCount))
                 {
                     Add(page, theme);
                 }

@@ -180,7 +180,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                     List<BaseItem> rows = new List<BaseItem>();
                     List<BaseItem> rawItems = new List<BaseItem>();
                     HashSet<Guid> seenIds = new HashSet<Guid>();
-                    HashSet<string> seenKeys = new HashSet<string>();
+                    HashSet<string> seenKeys = new HashSet<string>(StringComparer.Ordinal);
                     bool readAllRows = false;
                     int consumed = 0;
 
@@ -254,7 +254,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections.RecentlyAdded
                         EnableTotalRecordCount = false,
                         GroupByPresentationUniqueKey = false
                     }).Items
-                        .DistinctBy(i => i.GetPresentationUniqueKey())
+                        .DistinctBy(i => i.GetPresentationUniqueKey(), StringComparer.Ordinal)
                         .Take(c_resultLimit);
                 }
             }).DistinctBy(x => x.Id)
