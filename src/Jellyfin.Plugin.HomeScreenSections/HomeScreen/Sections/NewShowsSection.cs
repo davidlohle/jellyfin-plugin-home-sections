@@ -144,7 +144,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
                 .GroupBy(x => x.ShowKey, StringComparer.Ordinal)
                 .Select(x => x.OrderByDescending(y => y.SeasonNumber).First())
                 .OrderByDescending(x => x.Date)
-                .Select(x => m_libraryManager.GetItemById(x.SeriesId))
+                .Select(x => m_libraryManager.GetItemById<Series>(x.SeriesId, user)) // as the viewer: a series can be rated above its episodes
                 .OfType<Series>()
                 .Take(c_itemLimit)
                 .ToArray();
