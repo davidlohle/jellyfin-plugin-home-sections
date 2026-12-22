@@ -33,7 +33,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
         private const int c_defaultSeasonal = 2;
         private const int c_minFilms = 6;
 
-        private static readonly ConcurrentDictionary<string, (DateTime Written, Catalogue Catalogue)> s_catalogues = new();
+        private static readonly ConcurrentDictionary<string, (string Version, Catalogue Catalogue)> s_catalogues = new();
         private static readonly ConcurrentDictionary<(Guid User, Guid Folder), (DateTime Built, Dictionary<string, Guid> ByTmdb)> s_libraryMaps = new();
 
         public string? Section => "Theme";
@@ -257,22 +257,22 @@ namespace Jellyfin.Plugin.HomeScreenSections.HomeScreen.Sections
             string path = Path.Combine(dir, library + ".json");
             try
             {
-                DateTime written = File.GetLastWriteTimeUtc(path);
-                if (s_catalogues.TryGetValue(path, out var cached) && cached.Written == written)
-                {
-                    return cached.Catalogue;
-                }
-
-                if (!File.Exists(path))
+                string? version = CatalogueFiles.VersionOf(path);
+                if (version == null)
                 {
                     return null;
+                }
+
+                if (s_catalogues.TryGetValue(path, out var cached) && cached.Version == version)
+                {
+                    return cached.Catalogue;
                 }
 
                 Catalogue catalogue = JsonSerializer.Deserialize<Catalogue>(File.ReadAllText(path)) ?? new Catalogue();
                 catalogue.Themes = catalogue.Themes
                     .Where(t => !string.IsNullOrWhiteSpace(t.Id) && !string.IsNullOrWhiteSpace(t.Name) && t.Films.Count > 0)
                     .ToList();
-                s_catalogues[path] = (written, catalogue);
+                s_catalogues[path] = (version, catalogue);
                 return catalogue;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)

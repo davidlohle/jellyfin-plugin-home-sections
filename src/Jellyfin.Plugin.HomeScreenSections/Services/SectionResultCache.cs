@@ -510,17 +510,7 @@ namespace Jellyfin.Plugin.HomeScreenSections.Services
             }
 
             string day = m_time.GetUtcNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            string? dir = HomeScreenSectionsPlugin.Instance?.Configuration?.ThemesDirectory;
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-            {
-                return day;
-            }
-
-            long written = Directory.EnumerateFiles(dir, "*.json")
-                .Select(f => File.GetLastWriteTimeUtc(f).Ticks)
-                .DefaultIfEmpty(0)
-                .Max();
-            return day + "/" + written.ToString(CultureInfo.InvariantCulture);
+            return day + "\n" + CatalogueFiles.VersionOfAll(HomeScreenSectionsPlugin.Instance?.Configuration?.ThemesDirectory);
         }
     }
 }

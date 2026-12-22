@@ -390,6 +390,22 @@ public sealed class SectionResultCacheTests : IDisposable
     }
 
     [Fact]
+    public void A_theme_shelf_follows_its_catalogue_and_the_day()
+    {
+        ConfigMapDirectory themes = new(_plugin.Scratch("themes"));
+        themes.Write(("Films.json", "one"));
+        _plugin.Save(new PluginConfiguration { ThemesDirectory = themes.Path });
+        Read("Theme");
+        Assert.Equal(1, Read("Theme"));
+
+        themes.Write(("Films.json", "three"));
+        Assert.Equal(2, Read("Theme"));
+
+        _time.Advance(TimeSpan.FromHours(12));
+        Assert.Equal(3, Read("Theme"));
+    }
+
+    [Fact]
     public void A_row_built_from_old_statistics_is_rebuilt_from_current_ones()
     {
         // Watch Again, as its section does it: the row shows how many titles the statistics counted when they ran.
